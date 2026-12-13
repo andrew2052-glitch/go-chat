@@ -3,58 +3,103 @@ package broadcaster
 import (
 	"andrewka/chat/client"
 	"andrewka/chat/message"
-	"container/list"
 	"fmt"
 )
 
+type registration struct {
+	client   *client.Client
+	messages chan message.Msg
+}
+
 type Broadcaster struct {
-	Entering chan *client.Client
-	Leaving  chan *client.Client
-	Messages chan message.Msg
-	history  *list.List
+	entering chan registration
+	leaving  chan *client.Client
+	messages chan message.Msg
 }
 
 func New() *Broadcaster {
 	return &Broadcaster{
-		make(chan *client.Client),
-		make(chan *client.Client),
-		make(chan message.Msg),
-		list.New(),
+		entering: make(chan registration),
+		leaving:  make(chan *client.Client),
+		messages: make(chan message.Msg),
 	}
 }
 
-func (b *Broadcaster) Serve() {
-	clients := make(map[client.Addr]*client.Client)
+// Register returns the client's incoming messages. A duplicate registration
+// returns a closed channel and leaves the original queue intact.
+func (b *Broadcaster) Register(c *client.Client) <-chan message.Msg {
+	// Reserve room for the online count, full history and live traffic.
+	messages := make(chan message.Msg, 2*message.HistorySize+1)
+	b.entering <- registration{client: c, messages: messages}
+	return messages
+}
+
+// Unregister waits until Serve accepts the removal request.
+func (b *Broadcaster) Unregister(c *client.Client) {
+	b.leaving <- c
+}
+
+// Broadcast waits until Serve accepts the message, not until clients receive it.
+func (b *Broadcaster) Broadcast(msg message.Msg) {
+	b.messages <- msg
+}
+
+// Serve owns all client queues. Stop it only after all handlers have left.
+func (b *Broadcaster) Serve(stop <-chan struct{}) {
+	clients := make(map[*client.Client]chan message.Msg)
+	var recent history
+
+	remove := func(c *client.Client) {
+		if messages, ok := clients[c]; ok {
+			delete(clients, c)
+			close(messages)
+		}
+	}
+	enqueue := func(c *client.Client, m message.Msg) bool {
+		select {
+		case clients[c] <- m:
+			return true
+		default:
+			c.Disconnect()
+			remove(c)
+			return false
+		}
+	}
+
+	broadcast := func(msg message.Msg) {
+		for c := range clients {
+			enqueue(c, msg)
+		}
+		recent.add(msg)
+	}
 
 	for {
 		select {
-		case msg := <-b.Messages:
-			for _, cli := range clients {
-				cli.InMsg <- msg
+		case <-stop:
+			return
+		case msg := <-b.messages:
+			broadcast(msg)
+		case reg := <-b.entering:
+			c := reg.client
+			if _, exists := clients[c]; exists {
+				close(reg.messages)
+				continue
 			}
-
-			if b.history.Len() >= message.HistorySize {
-				b.history.Remove(b.history.Front())
+			// The new client receives its own join announcement through history.
+			broadcast(message.Msg{From: "Server", Content: c.Fullname() + " подключился"})
+			clients[c] = reg.messages
+			if !enqueue(c, message.Msg{From: "Server", Content: fmt.Sprintf("В сети %d пользователей", len(clients))}) {
+				continue
 			}
-			b.history.PushBack(msg)
-
-		case cli := <-b.Entering:
-			cli.InMsg <- message.Msg{
-				From:    "Server",
-				Content: fmt.Sprintf("В сети %d пользователей", len(clients)),
-			}
-			clients[cli.Addr] = cli
-
-			for e := b.history.Front(); e != nil; e = e.Next() {
-				msg, ok := e.Value.(message.Msg)
-				if !ok {
-					panic("Неожиданный тип элемента в Broadcaster.history")
+			for msg := range recent.all() {
+				if !enqueue(c, msg) {
+					break
 				}
-				cli.InMsg <- msg
 			}
-
-		case cli := <-b.Leaving:
-			delete(clients, cli.Addr)
+		case c := <-b.leaving:
+			// Even an evicted client has one Unregister call from its handler.
+			remove(c)
+			broadcast(message.Msg{From: "Server", Content: c.Fullname() + " отключился"})
 		}
 	}
 }

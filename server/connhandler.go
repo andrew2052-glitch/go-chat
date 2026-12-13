@@ -5,150 +5,167 @@ import (
 	"andrewka/chat/client"
 	"andrewka/chat/message"
 	"bufio"
-	"errors"
-	"fmt"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"io"
 	"log"
 	"net"
 	"time"
 )
 
+const (
+	handshakeTimeout = 10 * time.Second
+	nameTimeout      = 30 * time.Second
+	idleTimeout      = 5 * time.Minute
+	writeTimeout     = 10 * time.Second
+	maxLineBytes     = 64 * 1024
+)
+
 type connHandler struct {
-	conn net.Conn
-	bc   *broadcaster.Broadcaster
-	done chan struct{}
+	conn    net.Conn
+	bc      *broadcaster.Broadcaster
+	input   *bufio.Scanner
+	encoder *json.Encoder
 }
 
 func newConnHandler(conn net.Conn, bc *broadcaster.Broadcaster) *connHandler {
+	input := bufio.NewScanner(conn)
+	input.Buffer(nil, maxLineBytes)
+
 	return &connHandler{
-		conn,
-		bc,
-		make(chan struct{}, 1),
+		conn:    conn,
+		bc:      bc,
+		input:   input,
+		encoder: json.NewEncoder(conn),
 	}
 }
 
-func handleConn(conn net.Conn, bc *broadcaster.Broadcaster) {
+func handleConn(ctx context.Context, conn net.Conn, bc *broadcaster.Broadcaster) {
+	h := newConnHandler(conn, bc)
+	if err := h.serve(ctx); err != nil && ctx.Err() == nil && err != io.EOF {
+		log.Printf("Клиент %s: %v", conn.RemoteAddr(), err)
+	}
+}
+
+func (h *connHandler) serve(parent context.Context) error {
+	ctx, cancel := context.WithCancel(parent)
+	closed := make(chan struct{})
+	context.AfterFunc(ctx, func() {
+		h.conn.Close()
+		close(closed)
+	})
 	defer func() {
-		if p := recover(); p != nil {
-			log.Printf("Внутренняя ошибка: %v\n", p)
-		}
+		cancel()
+		<-closed
 	}()
 
-	h := newConnHandler(conn, bc)
-	defer h.conn.Close()
+	if err := h.handshake(ctx); err != nil {
+		return err
+	}
 
 	name, err := h.readClientName()
 	if err != nil {
-		log.Println(err)
-		return
+		return err
 	}
-	cli := client.New(client.Addr(h.conn.RemoteAddr().String()), name)
 
-	go h.clientWriter(cli)
-
-	cli.InMsg <- message.Msg{
-		From:    "Server",
-		Content: "Вы " + cli.Fullname(),
+	c := client.New(client.Addr(h.conn.RemoteAddr().String()), name, cancel)
+	if err := h.writeMessage(message.Msg{From: "Server", Content: "Вы " + c.Fullname()}); err != nil {
+		return err
 	}
-	h.bc.Messages <- message.Msg{
-		From:    "Server",
-		Content: cli.Fullname() + " подключился",
-	}
-	h.bc.Entering <- cli
+	messages := h.bc.Register(c)
 
-	h.clientReader(cli)
-
-	h.bc.Leaving <- cli
-	h.bc.Messages <- message.Msg{
-		From:    "Server",
-		Content: cli.Fullname() + " отключился",
-	}
-	cli.Close()
-}
-
-func (h *connHandler) readClientName() (name string, err error) {
-	defer func() {
-		if p := recover(); p != nil {
-			err = fmt.Errorf("Внутренняя ошибка: %v\n", p)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := h.writeMessages(ctx, messages); err != nil {
+			cancel()
 		}
 	}()
 
-	msg := message.Msg{
-		From:    "Server",
-		Content: "Введите свое имя",
+	defer func() {
+		cancel()
+		h.bc.Unregister(c)
+		<-done
+	}()
+
+	return h.readMessages(ctx, c)
+}
+
+func (h *connHandler) readMessages(ctx context.Context, c *client.Client) error {
+	for ctx.Err() == nil {
+		if err := h.conn.SetReadDeadline(time.Now().Add(idleTimeout)); err != nil {
+			return err
+		}
+
+		if !h.input.Scan() {
+			return h.input.Err()
+		}
+
+		h.bc.Broadcast(message.Msg{
+			From:    c.Fullname(),
+			Content: h.input.Text(),
+		})
 	}
-	j, err := msg.Marshal()
-	if err != nil {
-		return "", err
+
+	return nil
+}
+
+func (h *connHandler) handshake(ctx context.Context) error {
+	conn, ok := h.conn.(*tls.Conn)
+	if !ok {
+		return nil
 	}
-	if _, err = h.conn.Write(j); err != nil {
+
+	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+
+	return conn.HandshakeContext(ctx)
+}
+
+func (h *connHandler) readClientName() (client.Name, error) {
+	if err := h.conn.SetReadDeadline(time.Now().Add(nameTimeout)); err != nil {
 		return "", err
 	}
 
-	input := bufio.NewScanner(h.conn)
-	for input.Scan() {
-		name := input.Text()
-		if len(name) > 0 {
+	prompt := "Введите свое имя"
+	for {
+		if err := h.writeMessage(message.Msg{From: "Server", Content: prompt}); err != nil {
+			return "", err
+		}
+		if !h.input.Scan() {
+			if err := h.input.Err(); err != nil {
+				return "", err
+			}
+			return "", io.EOF
+		}
+
+		name, err := client.ParseName(h.input.Text())
+		if err == nil {
 			return name, nil
 		}
-
-		msg.Content = "Некорректное имя"
-		j, err := msg.Marshal()
-		if err != nil {
-			return "", err
-		}
-		if _, err = h.conn.Write(j); err != nil {
-			return "", err
-		}
-	}
-	return "", errors.New("Не введено имя пользователя")
-}
-
-func (h *connHandler) clientReader(cli *client.Client) {
-	go h.readClientInput(cli)
-
-	for {
-		select {
-		case <-time.After(5 * time.Minute):
-			return
-		case <-h.done:
-			return
-		case msg := <-cli.OutMsg:
-			h.bc.Messages <- msg
-		}
+		prompt = "Некорректное имя"
 	}
 }
 
-func (h *connHandler) readClientInput(cli *client.Client) {
-	defer func() {
-		h.done <- struct{}{}
-		if p := recover(); p != nil {
-			log.Printf("Внутренняя ошибка: %v\n", p)
+func (h *connHandler) writeMessages(ctx context.Context, messages <-chan message.Msg) error {
+	for msg := range messages {
+		if ctx.Err() != nil {
+			return nil
 		}
-	}()
 
-	input := bufio.NewScanner(h.conn)
-	for input.Scan() {
-		cli.OutMsg <- message.Msg{
-			From:    cli.Fullname(),
-			Content: input.Text(),
+		if err := h.writeMessage(msg); err != nil {
+			return err
 		}
 	}
+
+	return nil
 }
 
-func (h *connHandler) clientWriter(cli *client.Client) {
-	defer func() {
-		h.done <- struct{}{}
-		if p := recover(); p != nil {
-			log.Printf("Внутренняя ошибка: %v\n", p)
-		}
-	}()
-
-	for msg := range cli.InMsg {
-		j, err := msg.Marshal()
-		if err != nil {
-			log.Println(err)
-		} else if _, err = h.conn.Write(j); err != nil {
-			return
-		}
+func (h *connHandler) writeMessage(m message.Msg) error {
+	if err := h.conn.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
+		return err
 	}
+
+	return h.encoder.Encode(m)
 }
