@@ -90,3 +90,39 @@ func TestShutdown(t *testing.T) {
 		t.Fatal("shutdown blocked")
 	}
 }
+
+func TestDisconnectBeforeName(t *testing.T) {
+	server, peer := net.Pipe()
+	defer server.Close()
+	defer peer.Close()
+	peer.SetDeadline(time.Now().Add(3 * time.Second))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	bc := broadcaster.New()
+	done := make(chan error, 1)
+	go func() {
+		done <- newConnHandler(server, bc).serve(ctx)
+	}()
+
+	if _, err := bufio.NewReader(peer).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	peer.Close()
+
+	select {
+	case err := <-done:
+		if ctx.Err() != nil {
+			t.Fatal("disconnect canceled the parent context")
+		}
+		if err != io.EOF {
+			t.Fatalf("got %v, want io.EOF", err)
+		}
+	case <-bc.Messages:
+		t.Fatal("unexpected join announcement")
+	case <-bc.Entering:
+		t.Fatal("registered client without a name")
+	case <-time.After(3 * time.Second):
+		t.Fatal("handler did not exit")
+	}
+}
