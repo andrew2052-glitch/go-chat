@@ -3,7 +3,6 @@ package broadcaster
 import (
 	"andrewka/chat/client"
 	"andrewka/chat/message"
-	"container/list"
 	"fmt"
 )
 
@@ -11,50 +10,64 @@ type Broadcaster struct {
 	Entering chan *client.Client
 	Leaving  chan *client.Client
 	Messages chan message.Msg
-	history  *list.List
 }
 
 func New() *Broadcaster {
 	return &Broadcaster{
-		make(chan *client.Client),
-		make(chan *client.Client),
-		make(chan message.Msg),
-		list.New(),
+		Entering: make(chan *client.Client),
+		Leaving:  make(chan *client.Client),
+		Messages: make(chan message.Msg),
 	}
 }
 
-func (b *Broadcaster) Serve() {
-	clients := make(map[client.Addr]*client.Client)
+// Serve owns all client queues. Stop it only after all handlers have left.
+func (b *Broadcaster) Serve(stop <-chan struct{}) {
+	clients := make(map[*client.Client]struct{})
+	var history [message.HistorySize]message.Msg
+	first, size := 0, 0
 
+	remove := func(c *client.Client) {
+		if _, ok := clients[c]; ok {
+			delete(clients, c)
+			close(c.InMsg)
+		}
+	}
+	enqueue := func(c *client.Client, m message.Msg) bool {
+		select {
+		case c.InMsg <- m:
+			return true
+		default:
+			c.Disconnect()
+			remove(c)
+			return false
+		}
+	}
 	for {
 		select {
+		case <-stop:
+			return
 		case msg := <-b.Messages:
-			for _, cli := range clients {
-				cli.InMsg <- msg
+			for c := range clients {
+				enqueue(c, msg)
 			}
-
-			if b.history.Len() >= message.HistorySize {
-				b.history.Remove(b.history.Front())
+			history[(first+size)%len(history)] = msg
+			if size < len(history) {
+				size++
+			} else {
+				first = (first + 1) % len(history)
 			}
-			b.history.PushBack(msg)
-
-		case cli := <-b.Entering:
-			cli.InMsg <- message.Msg{
-				From:    "Server",
-				Content: fmt.Sprintf("В сети %d пользователей", len(clients)),
+		case c := <-b.Entering:
+			clients[c] = struct{}{}
+			if !enqueue(c, message.Msg{From: "Server", Content: fmt.Sprintf("В сети %d пользователей", len(clients))}) {
+				continue
 			}
-			clients[cli.Addr] = cli
-
-			for e := b.history.Front(); e != nil; e = e.Next() {
-				msg, ok := e.Value.(message.Msg)
-				if !ok {
-					panic("Неожиданный тип элемента в Broadcaster.history")
+			for i := 0; i < size; i++ {
+				if !enqueue(c, history[(first+i)%len(history)]) {
+					break
 				}
-				cli.InMsg <- msg
 			}
-
-		case cli := <-b.Leaving:
-			delete(clients, cli.Addr)
+		case c := <-b.Leaving:
+			remove(c)
 		}
 	}
 }

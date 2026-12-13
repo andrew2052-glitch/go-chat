@@ -2,29 +2,62 @@ package server
 
 import (
 	"andrewka/chat/broadcaster"
+	"context"
 	"crypto/tls"
 	"fmt"
 	"log"
 	"net"
+	"sync"
 )
 
-func Run(port uint, certFile, keyFile string, noTLS bool) {
+func Run(ctx context.Context, port uint, certFile, keyFile string, noTLS bool) error {
 	listener, err := newListener(port, certFile, keyFile, noTLS)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	log.Printf("Сервер слушает %s (TLS=%t)", listener.Addr(), !noTLS)
 
-	b := broadcaster.New()
-	go b.Serve()
+	return serve(ctx, listener)
+}
 
+const maxConnections = 256
+
+func serve(parent context.Context, listener net.Listener) error {
+	ctx, cancel := context.WithCancel(parent)
+	closeListener := context.AfterFunc(ctx, func() { listener.Close() })
+	b := broadcaster.New()
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() { defer close(done); b.Serve(stop) }()
+	var handlers sync.WaitGroup
+	defer func() {
+		closeListener()
+		cancel()
+		listener.Close()
+		handlers.Wait()
+		close(stop)
+		<-done
+	}()
+	slots := make(chan struct{}, maxConnections)
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			log.Print(err)
-			continue
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
 		}
-		go handleConn(conn, b)
+		select {
+		case slots <- struct{}{}:
+			handlers.Add(1)
+			go func() {
+				defer handlers.Done()
+				defer func() { <-slots }()
+				handleConn(ctx, conn, b)
+			}()
+		default:
+			conn.Close()
+		}
 	}
 }
 

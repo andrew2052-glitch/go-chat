@@ -2,7 +2,12 @@ package main
 
 import (
 	"andrewka/chat/server"
+	"context"
 	"flag"
+	"log"
+	"os"
+	"os/signal"
+	"syscall"
 )
 
 var port = flag.Uint("port", 8000, "Прослушиваемый порт")
@@ -12,5 +17,9 @@ var keyFile = flag.String("key-file", "", "Путь к закрытому клю
 
 func main() {
 	flag.Parse()
-	server.Run(*port, *certFile, *keyFile, *noTLS)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := server.Run(ctx, *port, *certFile, *keyFile, *noTLS); err != nil {
+		log.Fatal(err)
+	}
 }
