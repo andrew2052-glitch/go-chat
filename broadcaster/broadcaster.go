@@ -7,24 +7,38 @@ import (
 )
 
 type Broadcaster struct {
-	Entering chan *client.Client
-	Leaving  chan *client.Client
-	Messages chan message.Msg
+	entering chan *client.Client
+	leaving  chan *client.Client
+	messages chan message.Msg
 }
 
 func New() *Broadcaster {
 	return &Broadcaster{
-		Entering: make(chan *client.Client),
-		Leaving:  make(chan *client.Client),
-		Messages: make(chan message.Msg),
+		entering: make(chan *client.Client),
+		leaving:  make(chan *client.Client),
+		messages: make(chan message.Msg),
 	}
+}
+
+// Register waits until Serve accepts the registration request.
+func (b *Broadcaster) Register(c *client.Client) {
+	b.entering <- c
+}
+
+// Unregister waits until Serve accepts the removal request.
+func (b *Broadcaster) Unregister(c *client.Client) {
+	b.leaving <- c
+}
+
+// Broadcast waits until Serve accepts the message, not until clients receive it.
+func (b *Broadcaster) Broadcast(msg message.Msg) {
+	b.messages <- msg
 }
 
 // Serve owns all client queues. Stop it only after all handlers have left.
 func (b *Broadcaster) Serve(stop <-chan struct{}) {
 	clients := make(map[*client.Client]struct{})
-	var history [message.HistorySize]message.Msg
-	first, size := 0, 0
+	var recent history
 
 	remove := func(c *client.Client) {
 		if _, ok := clients[c]; ok {
@@ -42,32 +56,36 @@ func (b *Broadcaster) Serve(stop <-chan struct{}) {
 			return false
 		}
 	}
+
+	broadcast := func(msg message.Msg) {
+		for c := range clients {
+			enqueue(c, msg)
+		}
+		recent.add(msg)
+	}
+
 	for {
 		select {
 		case <-stop:
 			return
-		case msg := <-b.Messages:
-			for c := range clients {
-				enqueue(c, msg)
-			}
-			history[(first+size)%len(history)] = msg
-			if size < len(history) {
-				size++
-			} else {
-				first = (first + 1) % len(history)
-			}
-		case c := <-b.Entering:
+		case msg := <-b.messages:
+			broadcast(msg)
+		case c := <-b.entering:
+			// The new client receives its own join announcement through history.
+			broadcast(message.Msg{From: "Server", Content: c.Fullname() + " подключился"})
 			clients[c] = struct{}{}
 			if !enqueue(c, message.Msg{From: "Server", Content: fmt.Sprintf("В сети %d пользователей", len(clients))}) {
 				continue
 			}
-			for i := 0; i < size; i++ {
-				if !enqueue(c, history[(first+i)%len(history)]) {
+			for msg := range recent.all() {
+				if !enqueue(c, msg) {
 					break
 				}
 			}
-		case c := <-b.Leaving:
+		case c := <-b.leaving:
+			// Even an evicted client has one Unregister call from its handler.
 			remove(c)
+			broadcast(message.Msg{From: "Server", Content: c.Fullname() + " отключился"})
 		}
 	}
 }

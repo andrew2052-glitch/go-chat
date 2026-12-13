@@ -73,8 +73,7 @@ func (h *connHandler) serve(parent context.Context) error {
 	if err := h.writeMessage(message.Msg{From: "Server", Content: "Вы " + c.Fullname()}); err != nil {
 		return err
 	}
-	h.bc.Messages <- message.Msg{From: "Server", Content: c.Fullname() + " подключился"}
-	h.bc.Entering <- c
+	h.bc.Register(c)
 
 	done := make(chan struct{})
 	go func() {
@@ -86,8 +85,7 @@ func (h *connHandler) serve(parent context.Context) error {
 
 	defer func() {
 		cancel()
-		h.bc.Leaving <- c
-		h.bc.Messages <- message.Msg{From: "Server", Content: c.Fullname() + " отключился"}
+		h.bc.Unregister(c)
 		<-done
 	}()
 
@@ -104,10 +102,10 @@ func (h *connHandler) readMessages(ctx context.Context, c *client.Client) error 
 			return h.input.Err()
 		}
 
-		h.bc.Messages <- message.Msg{
+		h.bc.Broadcast(message.Msg{
 			From:    c.Fullname(),
 			Content: h.input.Text(),
-		}
+		})
 	}
 
 	return nil

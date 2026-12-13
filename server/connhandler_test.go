@@ -2,6 +2,7 @@ package server
 
 import (
 	"andrewka/chat/broadcaster"
+	"andrewka/chat/client"
 	"andrewka/chat/message"
 	"bufio"
 	"context"
@@ -100,6 +101,16 @@ func TestDisconnectBeforeName(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	bc := broadcaster.New()
+	stop := make(chan struct{})
+	defer close(stop)
+	go bc.Serve(stop)
+	observer := client.New("observer", "Bob", func() {})
+	bc.Register(observer)
+	<-observer.InMsg // Initial online count.
+	if msg := <-observer.InMsg; msg.Content != observer.Fullname()+" подключился" {
+		t.Fatalf("unexpected join announcement: %v", msg)
+	}
+
 	done := make(chan error, 1)
 	go func() {
 		done <- newConnHandler(server, bc).serve(ctx)
@@ -118,11 +129,12 @@ func TestDisconnectBeforeName(t *testing.T) {
 		if err != io.EOF {
 			t.Fatalf("got %v, want io.EOF", err)
 		}
-	case <-bc.Messages:
-		t.Fatal("unexpected join announcement")
-	case <-bc.Entering:
-		t.Fatal("registered client without a name")
 	case <-time.After(3 * time.Second):
 		t.Fatal("handler did not exit")
+	}
+
+	bc.Unregister(observer)
+	for msg := range observer.InMsg {
+		t.Fatalf("unexpected announcement: %v", msg)
 	}
 }
