@@ -6,7 +6,9 @@ import (
 	"andrewka/chat/message"
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"testing"
@@ -21,7 +23,11 @@ func TestPipelinedInput(t *testing.T) {
 	stop := make(chan struct{})
 	go bc.Serve(stop)
 	done := make(chan struct{})
-	go func() { defer close(done); defer close(stop); handleConn(context.Background(), a, bc) }()
+	go func() {
+		defer close(done)
+		defer close(stop)
+		handleConn(context.Background(), a, bc, DefaultConfig().Timeouts)
+	}()
 	input := bufio.NewReader(b)
 	read := func() string {
 		t.Helper()
@@ -53,14 +59,14 @@ func TestPipelinedInput(t *testing.T) {
 }
 
 func TestShutdown(t *testing.T) {
-	l, err := newListener(0, "", "", true)
+	l, err := newListener(Config{NoTLS: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, l) }()
+	go func() { done <- serve(ctx, l, DefaultConfig().Timeouts) }()
 	for i := 0; i < 2; i++ {
 		c, err := net.DialTimeout("tcp", l.Addr().String(), time.Second)
 		if err != nil {
@@ -113,7 +119,7 @@ func TestDisconnectBeforeName(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- newConnHandler(server, bc).serve(ctx)
+		done <- newConnHandler(server, bc, DefaultConfig().Timeouts).serve(ctx)
 	}()
 
 	if _, err := bufio.NewReader(peer).ReadString('\n'); err != nil {
@@ -136,5 +142,53 @@ func TestDisconnectBeforeName(t *testing.T) {
 	bc.Unregister(observer)
 	for msg := range messages {
 		t.Fatalf("unexpected announcement: %v", msg)
+	}
+}
+
+func TestConnectionTimeouts(t *testing.T) {
+	for _, operation := range []string{"handshake", "name", "idle", "write"} {
+		t.Run(operation, func(t *testing.T) {
+			conn, peer := net.Pipe()
+			defer conn.Close()
+			defer peer.Close()
+			timeouts := DefaultConfig().Timeouts
+			const short = 50 * time.Millisecond
+			switch operation {
+			case "handshake":
+				timeouts.Handshake = short
+				conn = tls.Server(conn, &tls.Config{})
+			case "name":
+				timeouts.Name = short
+				go io.Copy(io.Discard, peer)
+			case "idle":
+				timeouts.Idle = short
+			case "write":
+				timeouts.Write = short
+			}
+			h := newConnHandler(conn, nil, timeouts)
+			done := make(chan error, 1)
+			go func() {
+				switch operation {
+				case "handshake":
+					done <- h.handshake(context.Background())
+				case "name":
+					_, err := h.readClientName()
+					done <- err
+				case "idle":
+					done <- h.readMessages(context.Background(), nil)
+				case "write":
+					done <- h.writeMessage(message.Msg{})
+				}
+			}()
+			select {
+			case err := <-done:
+				var netErr net.Error
+				if !errors.As(err, &netErr) || !netErr.Timeout() {
+					t.Fatalf("expected timeout, got %v", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("configured timeout did not fire")
+			}
+		})
 	}
 }
