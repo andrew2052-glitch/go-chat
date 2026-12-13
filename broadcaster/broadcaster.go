@@ -6,23 +6,32 @@ import (
 	"fmt"
 )
 
+type registration struct {
+	client   *client.Client
+	messages chan message.Msg
+}
+
 type Broadcaster struct {
-	entering chan *client.Client
+	entering chan registration
 	leaving  chan *client.Client
 	messages chan message.Msg
 }
 
 func New() *Broadcaster {
 	return &Broadcaster{
-		entering: make(chan *client.Client),
+		entering: make(chan registration),
 		leaving:  make(chan *client.Client),
 		messages: make(chan message.Msg),
 	}
 }
 
-// Register waits until Serve accepts the registration request.
-func (b *Broadcaster) Register(c *client.Client) {
-	b.entering <- c
+// Register returns the client's incoming messages. A duplicate registration
+// returns a closed channel and leaves the original queue intact.
+func (b *Broadcaster) Register(c *client.Client) <-chan message.Msg {
+	// Reserve room for the online count, full history and live traffic.
+	messages := make(chan message.Msg, 2*message.HistorySize+1)
+	b.entering <- registration{client: c, messages: messages}
+	return messages
 }
 
 // Unregister waits until Serve accepts the removal request.
@@ -37,18 +46,18 @@ func (b *Broadcaster) Broadcast(msg message.Msg) {
 
 // Serve owns all client queues. Stop it only after all handlers have left.
 func (b *Broadcaster) Serve(stop <-chan struct{}) {
-	clients := make(map[*client.Client]struct{})
+	clients := make(map[*client.Client]chan message.Msg)
 	var recent history
 
 	remove := func(c *client.Client) {
-		if _, ok := clients[c]; ok {
+		if messages, ok := clients[c]; ok {
 			delete(clients, c)
-			close(c.InMsg)
+			close(messages)
 		}
 	}
 	enqueue := func(c *client.Client, m message.Msg) bool {
 		select {
-		case c.InMsg <- m:
+		case clients[c] <- m:
 			return true
 		default:
 			c.Disconnect()
@@ -70,10 +79,15 @@ func (b *Broadcaster) Serve(stop <-chan struct{}) {
 			return
 		case msg := <-b.messages:
 			broadcast(msg)
-		case c := <-b.entering:
+		case reg := <-b.entering:
+			c := reg.client
+			if _, exists := clients[c]; exists {
+				close(reg.messages)
+				continue
+			}
 			// The new client receives its own join announcement through history.
 			broadcast(message.Msg{From: "Server", Content: c.Fullname() + " подключился"})
-			clients[c] = struct{}{}
+			clients[c] = reg.messages
 			if !enqueue(c, message.Msg{From: "Server", Content: fmt.Sprintf("В сети %d пользователей", len(clients))}) {
 				continue
 			}

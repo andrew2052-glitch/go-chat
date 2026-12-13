@@ -30,13 +30,15 @@ func TestSlowClientAndHistory(t *testing.T) {
 			t.Fatalf("%s blocked", operation)
 		}
 	}
-	join := func(c *client.Client) {
-		checkProgress("registration", func() { b.Register(c) })
+	join := func(c *client.Client) <-chan message.Msg {
+		var messages <-chan message.Msg
+		checkProgress("registration", func() { messages = b.Register(c) })
+		return messages
 	}
-	read := func(c *client.Client) string {
+	read := func(messages <-chan message.Msg) string {
 		t.Helper()
 		select {
-		case m, ok := <-c.InMsg:
+		case m, ok := <-messages:
 			if !ok {
 				t.Fatal("unexpected disconnect")
 			}
@@ -46,22 +48,22 @@ func TestSlowClientAndHistory(t *testing.T) {
 			return ""
 		}
 	}
-	join(slow)
-	join(fast)
-	expect := func(c *client.Client, want string) {
+	slowMessages := join(slow)
+	fastMessages := join(fast)
+	expect := func(messages <-chan message.Msg, want string) {
 		t.Helper()
-		if got := read(c); got != want {
+		if got := read(messages); got != want {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 	}
-	expect(fast, "В сети 2 пользователей")
-	expect(fast, "slow@slow подключился")
-	expect(fast, "fast@fast подключился")
-	n := cap(slow.InMsg) + 10
+	expect(fastMessages, "В сети 2 пользователей")
+	expect(fastMessages, "slow@slow подключился")
+	expect(fastMessages, "fast@fast подключился")
+	n := cap(slowMessages) + 10
 	for i := 0; i < n; i++ {
 		m := message.Msg{Content: strconv.Itoa(i)}
 		checkProgress("broadcast", func() { b.Broadcast(m) })
-		if got := read(fast); got != m.Content {
+		if got := read(fastMessages); got != m.Content {
 			t.Fatalf("got %s, want %d", got, i)
 		}
 	}
@@ -70,23 +72,34 @@ func TestSlowClientAndHistory(t *testing.T) {
 	case <-timeout:
 		t.Fatal("slow client still connected")
 	}
+	for i := 0; i < cap(slowMessages); i++ {
+		read(slowMessages)
+	}
+	select {
+	case _, ok := <-slowMessages:
+		if ok {
+			t.Fatal("unexpected message after eviction")
+		}
+	case <-timeout:
+		t.Fatal("queue still open after eviction")
+	}
 	b.Unregister(slow)
-	expect(fast, "slow@slow отключился")
+	expect(fastMessages, "slow@slow отключился")
 	late := client.New("late", "late", func() {})
-	join(late)
-	expect(fast, "late@late подключился")
-	expect(late, "В сети 2 пользователей")
+	lateMessages := join(late)
+	expect(fastMessages, "late@late подключился")
+	expect(lateMessages, "В сети 2 пользователей")
 	// The last two entries are the departure and the new client's arrival.
 	for i := n - message.HistorySize + 2; i < n; i++ {
-		if got := read(late); got != strconv.Itoa(i) {
+		if got := read(lateMessages); got != strconv.Itoa(i) {
 			t.Fatalf("history got %s, want %d", got, i)
 		}
 	}
-	expect(late, "slow@slow отключился")
-	expect(late, "late@late подключился")
+	expect(lateMessages, "slow@slow отключился")
+	expect(lateMessages, "late@late подключился")
 	b.Unregister(late)
-	expect(fast, "late@late отключился")
-	if _, ok := <-late.InMsg; ok {
+	expect(fastMessages, "late@late отключился")
+	if _, ok := <-lateMessages; ok {
 		t.Fatal("departing client received another message")
 	}
 }
@@ -98,16 +111,17 @@ func TestFanout(t *testing.T) {
 	go b.Serve(stop)
 	const count = 128
 	clients := make([]*client.Client, count)
+	queues := make([]<-chan message.Msg, count)
 	for i := range clients {
 		c := client.New(client.Addr(strconv.Itoa(i)), "test", func() {})
 		clients[i] = c
-		b.Register(c)
-		<-c.InMsg // Online count.
+		queues[i] = b.Register(c)
+		<-queues[i] // Online count.
 	}
 	// Drain the join history and subsequent arrivals before the first batch.
-	for i, c := range clients {
+	for i, messages := range queues {
 		for _, joined := range clients[max(0, i+1-message.HistorySize):] {
-			if msg := <-c.InMsg; msg.Content != joined.Fullname()+" подключился" {
+			if msg := <-messages; msg.Content != joined.Fullname()+" подключился" {
 				t.Fatalf("unexpected join announcement: %v", msg)
 			}
 		}
@@ -116,13 +130,39 @@ func TestFanout(t *testing.T) {
 		for i := 0; i < 100; i++ {
 			b.Broadcast(message.Msg{Content: strconv.Itoa(batch*100 + i)})
 		}
-		for _, c := range clients {
+		for index, messages := range queues {
 			for i := 0; i < 100; i++ {
-				m, ok := <-c.InMsg
+				m, ok := <-messages
 				if !ok || m.Content != strconv.Itoa(batch*100+i) {
-					t.Fatalf("client %s missed message %d", c.Addr, batch*100+i)
+					t.Fatalf("client %s missed message %d", clients[index].Fullname(), batch*100+i)
 				}
 			}
 		}
+	}
+}
+
+func TestDuplicateRegistrationKeepsOriginalQueue(t *testing.T) {
+	b := New()
+	stop := make(chan struct{})
+	defer close(stop)
+	go b.Serve(stop)
+
+	c := client.New("local", "Alice", func() {})
+	original := b.Register(c)
+	<-original // Online count.
+	<-original // Join announcement.
+
+	duplicate := b.Register(c)
+	if _, ok := <-duplicate; ok {
+		t.Fatal("duplicate registration received a message")
+	}
+	want := message.Msg{Content: "hello"}
+	b.Broadcast(want)
+	if got := <-original; got != want {
+		t.Fatalf("original queue received %v, want %v", got, want)
+	}
+	b.Unregister(c)
+	if _, ok := <-original; ok {
+		t.Fatal("original queue still open")
 	}
 }

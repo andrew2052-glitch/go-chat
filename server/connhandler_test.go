@@ -105,9 +105,9 @@ func TestDisconnectBeforeName(t *testing.T) {
 	defer close(stop)
 	go bc.Serve(stop)
 	observer := client.New("observer", "Bob", func() {})
-	bc.Register(observer)
-	<-observer.InMsg // Initial online count.
-	if msg := <-observer.InMsg; msg.Content != observer.Fullname()+" подключился" {
+	messages := bc.Register(observer)
+	<-messages // Initial online count.
+	if msg := <-messages; msg.Content != observer.Fullname()+" подключился" {
 		t.Fatalf("unexpected join announcement: %v", msg)
 	}
 
@@ -134,7 +134,7 @@ func TestDisconnectBeforeName(t *testing.T) {
 	}
 
 	bc.Unregister(observer)
-	for msg := range observer.InMsg {
+	for msg := range messages {
 		t.Fatalf("unexpected announcement: %v", msg)
 	}
 }

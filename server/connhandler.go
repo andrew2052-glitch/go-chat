@@ -73,12 +73,12 @@ func (h *connHandler) serve(parent context.Context) error {
 	if err := h.writeMessage(message.Msg{From: "Server", Content: "Вы " + c.Fullname()}); err != nil {
 		return err
 	}
-	h.bc.Register(c)
+	messages := h.bc.Register(c)
 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if err := h.writeMessages(ctx, c); err != nil {
+		if err := h.writeMessages(ctx, messages); err != nil {
 			cancel()
 		}
 	}()
@@ -148,8 +148,8 @@ func (h *connHandler) readClientName() (client.Name, error) {
 	}
 }
 
-func (h *connHandler) writeMessages(ctx context.Context, c *client.Client) error {
-	for msg := range c.InMsg {
+func (h *connHandler) writeMessages(ctx context.Context, messages <-chan message.Msg) error {
+	for msg := range messages {
 		if ctx.Err() != nil {
 			return nil
 		}
