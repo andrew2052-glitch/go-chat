@@ -1,8 +1,11 @@
 package main
 
 import (
-	"andrewka/chat/server"
+	"andrewka/chat/internal/server"
+	"bytes"
+	"encoding/json"
 	"flag"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -30,14 +33,14 @@ func TestParseFlags(t *testing.T) {
 			Timeouts:     server.Timeouts{Handshake: 2 * time.Second, Name: time.Minute, Idle: 150 * time.Second, Write: 500 * time.Millisecond},
 		},
 	}
-	if cfg != want {
+	if cfg.Server != want {
 		t.Fatalf("got %+v, want %+v", cfg, want)
 	}
 
 	cfg, err = parseConfig([]string{"-cert-file", "cert.pem", "-key-file", "key.pem"}, testEnv{}.lookup)
 	want = server.DefaultConfig()
 	want.CertFile, want.KeyFile = "cert.pem", "key.pem"
-	if err != nil || cfg != want {
+	if err != nil || cfg.Server != want {
 		t.Fatalf("got %+v, %v, want %+v", cfg, err, want)
 	}
 }
@@ -68,7 +71,7 @@ func TestEnvironment(t *testing.T) {
 			Timeouts:     server.Timeouts{Handshake: 5 * time.Second, Name: 20 * time.Second, Idle: 150 * time.Second, Write: 500 * time.Millisecond},
 		},
 	}
-	if err != nil || got != want {
+	if err != nil || got.Server != want {
 		t.Fatalf("got %+v, %v; want %+v", got, err, want)
 	}
 }
@@ -79,7 +82,7 @@ func TestConfigPriority(t *testing.T) {
 	want := server.DefaultConfig()
 	want.Port = 0
 	want.NoTLS = true
-	if err != nil || got != want {
+	if err != nil || got.Server != want {
 		t.Fatalf("got %+v, %v; want %+v", got, err, want)
 	}
 }
@@ -90,5 +93,40 @@ func TestInvalidEnvironment(t *testing.T) {
 		if _, err := parseConfig(nil, env.lookup); err == nil || !strings.Contains(err.Error(), key) {
 			t.Errorf("expected error naming %s, got %v", key, err)
 		}
+	}
+}
+
+func TestLoggingConfig(t *testing.T) {
+	cfg, err := parseConfig(nil, testEnv{}.lookup)
+	if err != nil || cfg.Logging != (loggingConfig{Level: slog.LevelInfo, Format: "text"}) {
+		t.Fatalf("unexpected defaults: %+v, %v", cfg.Logging, err)
+	}
+	env := testEnv{"CHAT_LOG_LEVEL": "debug", "CHAT_LOG_FORMAT": "json"}
+	cfg, err = parseConfig(nil, env.lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	logger, err := cfg.Logging.newLogger(&out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger.Debug("test")
+	var record struct{ Level, Msg string }
+	if err := json.Unmarshal(out.Bytes(), &record); err != nil || record.Level != "DEBUG" || record.Msg != "test" {
+		t.Fatalf("unexpected log: %s", out.String())
+	}
+	cfg, err = parseConfig([]string{"-log-level=warn", "-log-format=text"}, env.lookup)
+	if err != nil || cfg.Logging != (loggingConfig{Level: slog.LevelWarn, Format: "text"}) {
+		t.Fatalf("unexpected override: %+v, %v", cfg.Logging, err)
+	}
+}
+
+func TestInvalidLoggingConfig(t *testing.T) {
+	if _, err := parseConfig([]string{"-log-level=bad"}, testEnv{}.lookup); err == nil {
+		t.Fatal("accepted invalid level")
+	}
+	if _, err := (loggingConfig{Format: "bad"}).newLogger(nil); err == nil {
+		t.Fatal("accepted invalid format")
 	}
 }

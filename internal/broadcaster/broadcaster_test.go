@@ -1,8 +1,8 @@
 package broadcaster
 
 import (
-	"andrewka/chat/client"
-	"andrewka/chat/message"
+	"andrewka/chat/internal/client"
+	"andrewka/chat/internal/message"
 	"strconv"
 	"testing"
 	"time"

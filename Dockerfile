@@ -6,7 +6,7 @@ COPY go.mod ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -v -o /usr/local/bin/ .
+RUN CGO_ENABLED=0 GOOS=linux go build -v -o /usr/local/bin/chat ./cmd/server
 
 
 FROM scratch

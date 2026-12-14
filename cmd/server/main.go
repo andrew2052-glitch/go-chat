@@ -1,7 +1,7 @@
 package main
 
 import (
-	"andrewka/chat/server"
+	"andrewka/chat/internal/server"
 	"context"
 	"flag"
 	"log"
@@ -19,9 +19,18 @@ func main() {
 		os.Exit(2) // The parser already reported the error.
 	}
 
+	logger, err := cfg.Logging.newLogger(os.Stdout)
+	if err != nil {
+		log.Fatal(err)
+	}
+	srv, err := server.New(cfg.Server, logger)
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := server.Run(ctx, cfg); err != nil {
+	if err := srv.Run(ctx); err != nil {
 		log.Fatal(err)
 	}
 }
