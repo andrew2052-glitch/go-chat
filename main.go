@@ -11,12 +11,13 @@ import (
 )
 
 func main() {
-	cfg := server.DefaultConfig()
-	flag.UintVar(&cfg.Port, "port", cfg.Port, "Прослушиваемый порт")
-	flag.BoolVar(&cfg.NoTLS, "no-tls", cfg.NoTLS, "Запустить без TLS на 127.0.0.1 для локальной разработки")
-	flag.StringVar(&cfg.CertFile, "cert-file", cfg.CertFile, "Путь к сертификату TLS")
-	flag.StringVar(&cfg.KeyFile, "key-file", cfg.KeyFile, "Путь к закрытому ключу TLS")
-	flag.Parse()
+	cfg, err := parseConfig(os.Args[1:], os.LookupEnv)
+	if err == flag.ErrHelp {
+		return
+	}
+	if err != nil {
+		os.Exit(2) // The parser already reported the error.
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
