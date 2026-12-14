@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -26,7 +27,7 @@ func TestPipelinedInput(t *testing.T) {
 	go func() {
 		defer close(done)
 		defer close(stop)
-		handleConn(context.Background(), a, bc, DefaultConfig().Timeouts)
+		handleConn(context.Background(), a, bc, DefaultConfig().Connection)
 	}()
 	input := bufio.NewReader(b)
 	read := func() string {
@@ -66,7 +67,7 @@ func TestShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, l, DefaultConfig().Timeouts) }()
+	go func() { done <- serve(ctx, l, DefaultConfig()) }()
 	for i := 0; i < 2; i++ {
 		c, err := net.DialTimeout("tcp", l.Addr().String(), time.Second)
 		if err != nil {
@@ -119,7 +120,7 @@ func TestDisconnectBeforeName(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- newConnHandler(server, bc, DefaultConfig().Timeouts).serve(ctx)
+		done <- newConnHandler(server, bc, DefaultConfig().Connection).serve(ctx)
 	}()
 
 	if _, err := bufio.NewReader(peer).ReadString('\n'); err != nil {
@@ -151,21 +152,21 @@ func TestConnectionTimeouts(t *testing.T) {
 			conn, peer := net.Pipe()
 			defer conn.Close()
 			defer peer.Close()
-			timeouts := DefaultConfig().Timeouts
+			cfg := DefaultConfig().Connection
 			const short = 50 * time.Millisecond
 			switch operation {
 			case "handshake":
-				timeouts.Handshake = short
+				cfg.Timeouts.Handshake = short
 				conn = tls.Server(conn, &tls.Config{})
 			case "name":
-				timeouts.Name = short
+				cfg.Timeouts.Name = short
 				go io.Copy(io.Discard, peer)
 			case "idle":
-				timeouts.Idle = short
+				cfg.Timeouts.Idle = short
 			case "write":
-				timeouts.Write = short
+				cfg.Timeouts.Write = short
 			}
-			h := newConnHandler(conn, nil, timeouts)
+			h := newConnHandler(conn, nil, cfg)
 			done := make(chan error, 1)
 			go func() {
 				switch operation {
@@ -190,5 +191,60 @@ func TestConnectionTimeouts(t *testing.T) {
 				t.Fatal("configured timeout did not fire")
 			}
 		})
+	}
+}
+
+func TestConfiguredLimits(t *testing.T) {
+	cfg := Config{NoTLS: true, MaxConnections: 1, Connection: ConnectionConfig{MaxLineBytes: 5}}
+	l, err := newListener(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, l, cfg.withDefaults()) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+
+	connect := func() net.Conn {
+		t.Helper()
+		c, err := net.DialTimeout("tcp", l.Addr().String(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		if err := c.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	first := connect()
+	reader := bufio.NewReader(first)
+	if _, err := reader.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+
+	second := connect()
+	if _, err := second.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("second connection: expected EOF, got %v", err)
+	}
+
+	// Four bytes plus LF fit. Five bytes plus LF exceed the limit.
+	if _, err := io.WriteString(first, "    \n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(first, "Alice\n"); err != nil {
+		t.Fatal(err)
+	}
+	// Closing with unread bytes can cause a TCP reset.
+	if _, err := reader.ReadByte(); err != io.EOF && !errors.Is(err, syscall.ECONNRESET) {
+		t.Fatalf("oversized name: expected disconnect, got %v", err)
 	}
 }

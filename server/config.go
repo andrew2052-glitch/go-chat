@@ -13,43 +13,62 @@ type Timeouts struct {
 	Write     time.Duration
 }
 
+// ConnectionConfig groups settings for a single client connection.
+type ConnectionConfig struct {
+	Timeouts     Timeouts
+	MaxLineBytes int // Includes the line ending. Zero uses the default.
+}
+
 // Config defines the chat server settings.
 type Config struct {
-	Port     uint
-	CertFile string
-	KeyFile  string
-	NoTLS    bool
-	Timeouts Timeouts
+	Port           uint
+	CertFile       string
+	KeyFile        string
+	NoTLS          bool
+	MaxConnections int // Zero uses the default.
+	Connection     ConnectionConfig
 }
 
 // DefaultConfig returns the server defaults. TLS requires a certificate and key.
 func DefaultConfig() Config {
 	return Config{
-		Port: 8000,
-		Timeouts: Timeouts{
-			Handshake: 10 * time.Second,
-			Name:      30 * time.Second,
-			Idle:      5 * time.Minute,
-			Write:     10 * time.Second,
+		Port:           8000,
+		MaxConnections: 256,
+		Connection: ConnectionConfig{
+			MaxLineBytes: 64 * 1024,
+			Timeouts: Timeouts{
+				Handshake: 10 * time.Second,
+				Name:      30 * time.Second,
+				Idle:      5 * time.Minute,
+				Write:     10 * time.Second,
+			},
 		},
 	}
 }
 
-func (t Timeouts) withDefaults() Timeouts {
-	defaults := DefaultConfig().Timeouts
+func (c Config) withDefaults() Config {
+	defaults := DefaultConfig()
+	if c.MaxConnections == 0 {
+		c.MaxConnections = defaults.MaxConnections
+	}
+	if c.Connection.MaxLineBytes == 0 {
+		c.Connection.MaxLineBytes = defaults.Connection.MaxLineBytes
+	}
+	t := &c.Connection.Timeouts
+	durations := defaults.Connection.Timeouts
 	if t.Handshake == 0 {
-		t.Handshake = defaults.Handshake
+		t.Handshake = durations.Handshake
 	}
 	if t.Name == 0 {
-		t.Name = defaults.Name
+		t.Name = durations.Name
 	}
 	if t.Idle == 0 {
-		t.Idle = defaults.Idle
+		t.Idle = durations.Idle
 	}
 	if t.Write == 0 {
-		t.Write = defaults.Write
+		t.Write = durations.Write
 	}
-	return t
+	return c
 }
 
 // Validate checks the settings without accessing files or opening sockets.
@@ -58,7 +77,14 @@ func (c Config) Validate() error {
 		return errors.New("порт должен быть в диапазоне от 0 до 65535")
 	}
 
-	t := c.Timeouts
+	if c.MaxConnections < 0 {
+		return errors.New("лимит подключений не может быть отрицательным")
+	}
+	if c.Connection.MaxLineBytes < 0 {
+		return errors.New("лимит размера строки не может быть отрицательным")
+	}
+
+	t := c.Connection.Timeouts
 	if t.Handshake < 0 || t.Name < 0 || t.Idle < 0 || t.Write < 0 {
 		return errors.New("таймауты не могут быть отрицательными")
 	}

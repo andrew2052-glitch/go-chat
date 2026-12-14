@@ -21,12 +21,10 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	log.Printf("Сервер слушает %s (TLS=%t)", listener.Addr(), !cfg.NoTLS)
 
-	return serve(ctx, listener, cfg.Timeouts.withDefaults())
+	return serve(ctx, listener, cfg.withDefaults())
 }
 
-const maxConnections = 256
-
-func serve(parent context.Context, listener net.Listener, timeouts Timeouts) error {
+func serve(parent context.Context, listener net.Listener, cfg Config) error {
 	ctx, cancel := context.WithCancel(parent)
 	closeListener := context.AfterFunc(ctx, func() { listener.Close() })
 	b := broadcaster.New()
@@ -42,7 +40,7 @@ func serve(parent context.Context, listener net.Listener, timeouts Timeouts) err
 		close(stop)
 		<-done
 	}()
-	slots := make(chan struct{}, maxConnections)
+	slots := make(chan struct{}, cfg.MaxConnections)
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -57,7 +55,7 @@ func serve(parent context.Context, listener net.Listener, timeouts Timeouts) err
 			go func() {
 				defer handlers.Done()
 				defer func() { <-slots }()
-				handleConn(ctx, conn, b, timeouts)
+				handleConn(ctx, conn, b, cfg.Connection)
 			}()
 		default:
 			conn.Close()
