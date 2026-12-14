@@ -10,19 +10,21 @@ import (
 	"sync"
 )
 
-func Run(ctx context.Context, port uint, certFile, keyFile string, noTLS bool) error {
-	listener, err := newListener(port, certFile, keyFile, noTLS)
+func Run(ctx context.Context, cfg Config) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+
+	listener, err := newListener(cfg)
 	if err != nil {
 		return err
 	}
-	log.Printf("Сервер слушает %s (TLS=%t)", listener.Addr(), !noTLS)
+	log.Printf("Сервер слушает %s (TLS=%t)", listener.Addr(), !cfg.NoTLS)
 
-	return serve(ctx, listener)
+	return serve(ctx, listener, cfg.withDefaults())
 }
 
-const maxConnections = 256
-
-func serve(parent context.Context, listener net.Listener) error {
+func serve(parent context.Context, listener net.Listener, cfg Config) error {
 	ctx, cancel := context.WithCancel(parent)
 	closeListener := context.AfterFunc(ctx, func() { listener.Close() })
 	b := broadcaster.New()
@@ -38,7 +40,7 @@ func serve(parent context.Context, listener net.Listener) error {
 		close(stop)
 		<-done
 	}()
-	slots := make(chan struct{}, maxConnections)
+	slots := make(chan struct{}, cfg.MaxConnections)
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -53,7 +55,7 @@ func serve(parent context.Context, listener net.Listener) error {
 			go func() {
 				defer handlers.Done()
 				defer func() { <-slots }()
-				handleConn(ctx, conn, b)
+				handleConn(ctx, conn, b, cfg.Connection)
 			}()
 		default:
 			conn.Close()
@@ -61,21 +63,15 @@ func serve(parent context.Context, listener net.Listener) error {
 	}
 }
 
-func newListener(port uint, certFile, keyFile string, noTLS bool) (net.Listener, error) {
-	if noTLS {
-		if certFile != "" || keyFile != "" {
-			return nil, fmt.Errorf("флаг -no-tls несовместим с -cert-file и -key-file")
-		}
-		return net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+func newListener(cfg Config) (net.Listener, error) {
+	if cfg.NoTLS {
+		return net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", cfg.Port))
 	}
-	if certFile == "" || keyFile == "" {
-		return nil, fmt.Errorf("для TLS укажите -cert-file и -key-file, для локального запуска без TLS используйте -no-tls")
-	}
-	addr := fmt.Sprintf(":%d", port)
-	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	addr := fmt.Sprintf(":%d", cfg.Port)
+	cert, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
 	if err != nil {
 		return nil, err
 	}
-	config := tls.Config{Certificates: []tls.Certificate{cert}}
-	return tls.Listen("tcp", addr, &config)
+	tlsConfig := tls.Config{Certificates: []tls.Certificate{cert}}
+	return tls.Listen("tcp", addr, &tlsConfig)
 }

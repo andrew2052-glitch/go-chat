@@ -2,7 +2,16 @@ services:
   chat:
     image: go-chat:latest
     build: ./
-    command: /chat -port=${CHAT_PORT} -cert-file=${PUBLIC_CERT_KEY_PATH} -key-file=${PRIVATE_CERT_KEY_PATH}
+    environment:
+      CHAT_PORT: "${CHAT_PORT}"
+      CHAT_CERT_FILE: "${PUBLIC_CERT_KEY_PATH}"
+      CHAT_KEY_FILE: "${PRIVATE_CERT_KEY_PATH}"
+      CHAT_MAX_CONNECTIONS: "${CHAT_MAX_CONNECTIONS:-0}"
+      CHAT_MAX_LINE_BYTES: "${CHAT_MAX_LINE_BYTES:-0}"
+      CHAT_HANDSHAKE_TIMEOUT: "${CHAT_HANDSHAKE_TIMEOUT:-0}"
+      CHAT_NAME_TIMEOUT: "${CHAT_NAME_TIMEOUT:-0}"
+      CHAT_IDLE_TIMEOUT: "${CHAT_IDLE_TIMEOUT:-0}"
+      CHAT_WRITE_TIMEOUT: "${CHAT_WRITE_TIMEOUT:-0}"
     restart: always
     ports:
       - ${CHAT_PORT}:${CHAT_PORT}

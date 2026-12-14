@@ -14,35 +14,29 @@ import (
 	"time"
 )
 
-const (
-	handshakeTimeout = 10 * time.Second
-	nameTimeout      = 30 * time.Second
-	idleTimeout      = 5 * time.Minute
-	writeTimeout     = 10 * time.Second
-	maxLineBytes     = 64 * 1024
-)
-
 type connHandler struct {
 	conn    net.Conn
 	bc      *broadcaster.Broadcaster
 	input   *bufio.Scanner
 	encoder *json.Encoder
+	cfg     ConnectionConfig
 }
 
-func newConnHandler(conn net.Conn, bc *broadcaster.Broadcaster) *connHandler {
+func newConnHandler(conn net.Conn, bc *broadcaster.Broadcaster, cfg ConnectionConfig) *connHandler {
 	input := bufio.NewScanner(conn)
-	input.Buffer(nil, maxLineBytes)
+	input.Buffer(nil, cfg.MaxLineBytes)
 
 	return &connHandler{
 		conn:    conn,
 		bc:      bc,
 		input:   input,
 		encoder: json.NewEncoder(conn),
+		cfg:     cfg,
 	}
 }
 
-func handleConn(ctx context.Context, conn net.Conn, bc *broadcaster.Broadcaster) {
-	h := newConnHandler(conn, bc)
+func handleConn(ctx context.Context, conn net.Conn, bc *broadcaster.Broadcaster, cfg ConnectionConfig) {
+	h := newConnHandler(conn, bc, cfg)
 	if err := h.serve(ctx); err != nil && ctx.Err() == nil && err != io.EOF {
 		log.Printf("Клиент %s: %v", conn.RemoteAddr(), err)
 	}
@@ -94,7 +88,7 @@ func (h *connHandler) serve(parent context.Context) error {
 
 func (h *connHandler) readMessages(ctx context.Context, c *client.Client) error {
 	for ctx.Err() == nil {
-		if err := h.conn.SetReadDeadline(time.Now().Add(idleTimeout)); err != nil {
+		if err := h.conn.SetReadDeadline(time.Now().Add(h.cfg.Timeouts.Idle)); err != nil {
 			return err
 		}
 
@@ -117,14 +111,14 @@ func (h *connHandler) handshake(ctx context.Context) error {
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, h.cfg.Timeouts.Handshake)
 	defer cancel()
 
 	return conn.HandshakeContext(ctx)
 }
 
 func (h *connHandler) readClientName() (client.Name, error) {
-	if err := h.conn.SetReadDeadline(time.Now().Add(nameTimeout)); err != nil {
+	if err := h.conn.SetReadDeadline(time.Now().Add(h.cfg.Timeouts.Name)); err != nil {
 		return "", err
 	}
 
@@ -163,7 +157,7 @@ func (h *connHandler) writeMessages(ctx context.Context, messages <-chan message
 }
 
 func (h *connHandler) writeMessage(m message.Msg) error {
-	if err := h.conn.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
+	if err := h.conn.SetWriteDeadline(time.Now().Add(h.cfg.Timeouts.Write)); err != nil {
 		return err
 	}
 

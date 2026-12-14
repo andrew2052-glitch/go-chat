@@ -6,9 +6,12 @@ import (
 	"andrewka/chat/message"
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -21,7 +24,11 @@ func TestPipelinedInput(t *testing.T) {
 	stop := make(chan struct{})
 	go bc.Serve(stop)
 	done := make(chan struct{})
-	go func() { defer close(done); defer close(stop); handleConn(context.Background(), a, bc) }()
+	go func() {
+		defer close(done)
+		defer close(stop)
+		handleConn(context.Background(), a, bc, DefaultConfig().Connection)
+	}()
 	input := bufio.NewReader(b)
 	read := func() string {
 		t.Helper()
@@ -53,14 +60,14 @@ func TestPipelinedInput(t *testing.T) {
 }
 
 func TestShutdown(t *testing.T) {
-	l, err := newListener(0, "", "", true)
+	l, err := newListener(Config{NoTLS: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, l) }()
+	go func() { done <- serve(ctx, l, DefaultConfig()) }()
 	for i := 0; i < 2; i++ {
 		c, err := net.DialTimeout("tcp", l.Addr().String(), time.Second)
 		if err != nil {
@@ -113,7 +120,7 @@ func TestDisconnectBeforeName(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- newConnHandler(server, bc).serve(ctx)
+		done <- newConnHandler(server, bc, DefaultConfig().Connection).serve(ctx)
 	}()
 
 	if _, err := bufio.NewReader(peer).ReadString('\n'); err != nil {
@@ -136,5 +143,108 @@ func TestDisconnectBeforeName(t *testing.T) {
 	bc.Unregister(observer)
 	for msg := range messages {
 		t.Fatalf("unexpected announcement: %v", msg)
+	}
+}
+
+func TestConnectionTimeouts(t *testing.T) {
+	for _, operation := range []string{"handshake", "name", "idle", "write"} {
+		t.Run(operation, func(t *testing.T) {
+			conn, peer := net.Pipe()
+			defer conn.Close()
+			defer peer.Close()
+			cfg := DefaultConfig().Connection
+			const short = 50 * time.Millisecond
+			switch operation {
+			case "handshake":
+				cfg.Timeouts.Handshake = short
+				conn = tls.Server(conn, &tls.Config{})
+			case "name":
+				cfg.Timeouts.Name = short
+				go io.Copy(io.Discard, peer)
+			case "idle":
+				cfg.Timeouts.Idle = short
+			case "write":
+				cfg.Timeouts.Write = short
+			}
+			h := newConnHandler(conn, nil, cfg)
+			done := make(chan error, 1)
+			go func() {
+				switch operation {
+				case "handshake":
+					done <- h.handshake(context.Background())
+				case "name":
+					_, err := h.readClientName()
+					done <- err
+				case "idle":
+					done <- h.readMessages(context.Background(), nil)
+				case "write":
+					done <- h.writeMessage(message.Msg{})
+				}
+			}()
+			select {
+			case err := <-done:
+				var netErr net.Error
+				if !errors.As(err, &netErr) || !netErr.Timeout() {
+					t.Fatalf("expected timeout, got %v", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("configured timeout did not fire")
+			}
+		})
+	}
+}
+
+func TestConfiguredLimits(t *testing.T) {
+	cfg := Config{NoTLS: true, MaxConnections: 1, Connection: ConnectionConfig{MaxLineBytes: 5}}
+	l, err := newListener(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, l, cfg.withDefaults()) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+
+	connect := func() net.Conn {
+		t.Helper()
+		c, err := net.DialTimeout("tcp", l.Addr().String(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		if err := c.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	first := connect()
+	reader := bufio.NewReader(first)
+	if _, err := reader.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+
+	second := connect()
+	if _, err := second.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("second connection: expected EOF, got %v", err)
+	}
+
+	// Four bytes plus LF fit. Five bytes plus LF exceed the limit.
+	if _, err := io.WriteString(first, "    \n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(first, "Alice\n"); err != nil {
+		t.Fatal(err)
+	}
+	// Closing with unread bytes can cause a TCP reset.
+	if _, err := reader.ReadByte(); err != io.EOF && !errors.Is(err, syscall.ECONNRESET) {
+		t.Fatalf("oversized name: expected disconnect, got %v", err)
 	}
 }
