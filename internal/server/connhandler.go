@@ -3,34 +3,28 @@ package server
 import (
 	"andrewka/chat/internal/broadcaster"
 	"andrewka/chat/internal/client"
+	"andrewka/chat/internal/framing"
 	"andrewka/chat/internal/message"
-	"bufio"
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"io"
 	"net"
 	"time"
 )
 
 type connHandler struct {
-	conn    net.Conn
-	bc      *broadcaster.Broadcaster
-	input   *bufio.Scanner
-	encoder *json.Encoder
-	cfg     ConnectionConfig
+	conn   net.Conn
+	bc     *broadcaster.Broadcaster
+	framer Framer
+	cfg    ConnectionConfig
 }
 
 func newConnHandler(conn net.Conn, bc *broadcaster.Broadcaster, cfg ConnectionConfig) *connHandler {
-	input := bufio.NewScanner(conn)
-	input.Buffer(nil, cfg.MaxLineBytes)
-
 	return &connHandler{
-		conn:    conn,
-		bc:      bc,
-		input:   input,
-		encoder: json.NewEncoder(conn),
-		cfg:     cfg,
+		conn:   conn,
+		bc:     bc,
+		framer: framing.NewLineFramer(conn, cfg.MaxLineBytes),
+		cfg:    cfg,
 	}
 }
 
@@ -84,13 +78,17 @@ func (h *connHandler) readMessages(ctx context.Context, c *client.Client) error 
 			return err
 		}
 
-		if !h.input.Scan() {
-			return h.input.Err()
+		data, err := h.framer.ReadFrame()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
 		}
 
 		h.bc.Broadcast(message.Msg{
 			From:    c.Fullname(),
-			Content: h.input.Text(),
+			Content: string(data),
 		})
 	}
 
@@ -119,14 +117,12 @@ func (h *connHandler) readClientName() (client.Name, error) {
 		if err := h.writeMessage(message.Msg{From: "Server", Content: prompt}); err != nil {
 			return "", err
 		}
-		if !h.input.Scan() {
-			if err := h.input.Err(); err != nil {
-				return "", err
-			}
-			return "", io.EOF
+		data, err := h.framer.ReadFrame()
+		if err != nil {
+			return "", err
 		}
 
-		name, err := client.ParseName(h.input.Text())
+		name, err := client.ParseName(string(data))
 		if err == nil {
 			return name, nil
 		}
@@ -153,5 +149,9 @@ func (h *connHandler) writeMessage(m message.Msg) error {
 		return err
 	}
 
-	return h.encoder.Encode(m)
+	data, err := m.Marshal()
+	if err != nil {
+		return err
+	}
+	return h.framer.WriteFrame(data)
 }
