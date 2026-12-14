@@ -1,9 +1,9 @@
 package server
 
 import (
-	"andrewka/chat/broadcaster"
-	"andrewka/chat/client"
-	"andrewka/chat/message"
+	"andrewka/chat/internal/broadcaster"
+	"andrewka/chat/internal/client"
+	"andrewka/chat/internal/message"
 	"bufio"
 	"bytes"
 	"context"

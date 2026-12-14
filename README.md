@@ -7,7 +7,7 @@ TCP-чат с одной общей комнатой. Для запуска ну
 ## Локальная разработка
 
 ```sh
-go run . -no-tls
+go run ./cmd/server -no-tls
 ```
 
 В другом терминале выполните `nc 127.0.0.1 8000`, введите имя и нажмите Enter.
@@ -17,7 +17,7 @@ go run . -no-tls
 ## Запуск с TLS
 
 ```sh
-go run . -port=8000 -cert-file=cert.pem -key-file=cert.key
+go run ./cmd/server -port=8000 -cert-file=cert.pem -key-file=cert.key
 ```
 
 По умолчанию сервер слушает все интерфейсы. Для Docker Compose скопируйте
@@ -32,7 +32,7 @@ go run . -port=8000 -cert-file=cert.pem -key-file=cert.key
 Например, `-no-tls` соответствует `CHAT_NO_TLS`, а `-idle-timeout` — `CHAT_IDLE_TIMEOUT`.
 
 ```sh
-CHAT_NO_TLS=true CHAT_PORT=9000 CHAT_IDLE_TIMEOUT=15m go run . -port=7000
+CHAT_NO_TLS=true CHAT_PORT=9000 CHAT_IDLE_TIMEOUT=15m go run ./cmd/server -port=7000
 ```
 
 В этом примере сервер слушает 127.0.0.1 на порту 7000. Для запуска с TLS
@@ -46,7 +46,7 @@ Docker Compose. В Compose режим TLS сохранён, а пути внут
 ## Параметры запуска
 
 ```sh
-go run . -no-tls -max-connections=50 -max-line-bytes=4096 -idle-timeout=10m
+go run ./cmd/server -no-tls -max-connections=50 -max-line-bytes=4096 -idle-timeout=10m
 ```
 
 | Флаг | По умолчанию | Назначение |
@@ -60,7 +60,7 @@ go run . -no-tls -max-connections=50 -max-line-bytes=4096 -idle-timeout=10m
 
 Для этих шести параметров ноль означает значение по умолчанию.
 Указывайте длительность с единицей времени, например `500ms`, `15s` или `2m30s`.
-Все флаги можно посмотреть командой `go run . -h`.
+Все флаги можно посмотреть командой `go run ./cmd/server -h`.
 
 ## Протокол
 
@@ -107,4 +107,4 @@ go test -race ./...
 формат `text` или `json`.
 
 Чтобы увидеть подключение и отключение каждого клиента в JSON, запустите
-`go run . -no-tls -log-level=debug -log-format=json`.
+`go run ./cmd/server -no-tls -log-level=debug -log-format=json`.

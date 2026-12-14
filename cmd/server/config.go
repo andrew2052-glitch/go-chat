@@ -1,7 +1,7 @@
 package main
 
 import (
-	"andrewka/chat/server"
+	"andrewka/chat/internal/server"
 	"errors"
 	"io"
 	"log/slog"

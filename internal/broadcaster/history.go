@@ -1,7 +1,7 @@
 package broadcaster
 
 import (
-	"andrewka/chat/message"
+	"andrewka/chat/internal/message"
 	"iter"
 )
 

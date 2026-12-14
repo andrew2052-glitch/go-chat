@@ -1,7 +1,7 @@
 package server
 
 import (
-	"andrewka/chat/broadcaster"
+	"andrewka/chat/internal/broadcaster"
 	"context"
 	"crypto/tls"
 	"errors"

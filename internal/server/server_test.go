@@ -1,7 +1,7 @@
 package server
 
 import (
-	"andrewka/chat/message"
+	"andrewka/chat/internal/message"
 	"context"
 	"encoding/json"
 	"io"
