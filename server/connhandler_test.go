@@ -60,14 +60,19 @@ func TestPipelinedInput(t *testing.T) {
 }
 
 func TestShutdown(t *testing.T) {
-	l, err := newListener(Config{NoTLS: true})
+	cfg := Config{NoTLS: true}
+	srv, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := newListener(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, l, DefaultConfig()) }()
+	go func() { done <- srv.serve(ctx, l) }()
 	for i := 0; i < 2; i++ {
 		c, err := net.DialTimeout("tcp", l.Addr().String(), time.Second)
 		if err != nil {
@@ -196,13 +201,17 @@ func TestConnectionTimeouts(t *testing.T) {
 
 func TestConfiguredLimits(t *testing.T) {
 	cfg := Config{NoTLS: true, MaxConnections: 1, Connection: ConnectionConfig{MaxLineBytes: 5}}
+	srv, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	l, err := newListener(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, l, cfg.withDefaults()) }()
+	go func() { done <- srv.serve(ctx, l) }()
 	defer func() {
 		cancel()
 		if err := <-done; err != nil {

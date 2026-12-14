@@ -10,21 +10,32 @@ import (
 	"sync"
 )
 
-func Run(ctx context.Context, cfg Config) error {
-	if err := cfg.Validate(); err != nil {
-		return err
-	}
+// Server holds the configuration shared by successive runs. Use New to create it.
+type Server struct {
+	cfg Config
+}
 
-	listener, err := newListener(cfg)
+// New validates the configuration without opening a listener.
+func New(cfg Config) (*Server, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return &Server{cfg: cfg.withDefaults()}, nil
+}
+
+// Run serves until ctx is canceled or the listener fails.
+// Each run starts with an empty chat history.
+func (s *Server) Run(ctx context.Context) error {
+	listener, err := newListener(s.cfg)
 	if err != nil {
 		return err
 	}
-	log.Printf("Сервер слушает %s (TLS=%t)", listener.Addr(), !cfg.NoTLS)
+	log.Printf("Сервер слушает %s (TLS=%t)", listener.Addr(), !s.cfg.NoTLS)
 
-	return serve(ctx, listener, cfg.withDefaults())
+	return s.serve(ctx, listener)
 }
 
-func serve(parent context.Context, listener net.Listener, cfg Config) error {
+func (s *Server) serve(parent context.Context, listener net.Listener) error {
 	ctx, cancel := context.WithCancel(parent)
 	closeListener := context.AfterFunc(ctx, func() { listener.Close() })
 	b := broadcaster.New()
@@ -40,7 +51,7 @@ func serve(parent context.Context, listener net.Listener, cfg Config) error {
 		close(stop)
 		<-done
 	}()
-	slots := make(chan struct{}, cfg.MaxConnections)
+	slots := make(chan struct{}, s.cfg.MaxConnections)
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -55,7 +66,7 @@ func serve(parent context.Context, listener net.Listener, cfg Config) error {
 			go func() {
 				defer handlers.Done()
 				defer func() { <-slots }()
-				handleConn(ctx, conn, b, cfg.Connection)
+				handleConn(ctx, conn, b, s.cfg.Connection)
 			}()
 		default:
 			conn.Close()
