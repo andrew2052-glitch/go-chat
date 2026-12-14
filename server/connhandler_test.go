@@ -5,11 +5,13 @@ import (
 	"andrewka/chat/client"
 	"andrewka/chat/message"
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"syscall"
 	"testing"
@@ -17,6 +19,10 @@ import (
 )
 
 func TestPipelinedInput(t *testing.T) {
+	srv, err := New(Config{NoTLS: true}, discardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
 	a, b := net.Pipe()
 	defer b.Close()
 	b.SetDeadline(time.Now().Add(3 * time.Second))
@@ -27,7 +33,7 @@ func TestPipelinedInput(t *testing.T) {
 	go func() {
 		defer close(done)
 		defer close(stop)
-		handleConn(context.Background(), a, bc, DefaultConfig().Connection)
+		srv.handleConn(context.Background(), a, bc)
 	}()
 	input := bufio.NewReader(b)
 	read := func() string {
@@ -61,7 +67,7 @@ func TestPipelinedInput(t *testing.T) {
 
 func TestShutdown(t *testing.T) {
 	cfg := Config{NoTLS: true}
-	srv, err := New(cfg)
+	srv, err := New(cfg, discardLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +207,7 @@ func TestConnectionTimeouts(t *testing.T) {
 
 func TestConfiguredLimits(t *testing.T) {
 	cfg := Config{NoTLS: true, MaxConnections: 1, Connection: ConnectionConfig{MaxLineBytes: 5}}
-	srv, err := New(cfg)
+	srv, err := New(cfg, discardLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,5 +261,68 @@ func TestConfiguredLimits(t *testing.T) {
 	// Closing with unread bytes can cause a TCP reset.
 	if _, err := reader.ReadByte(); err != io.EOF && !errors.Is(err, syscall.ECONNRESET) {
 		t.Fatalf("oversized name: expected disconnect, got %v", err)
+	}
+}
+
+func TestConnectionLogs(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		input    string
+		wantWarn bool
+	}{
+		{"EOF before name", "", false},
+		{"name fills scanner buffer", "Alice", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			cfg := Config{NoTLS: true, Connection: ConnectionConfig{MaxLineBytes: 5}}
+			srv, err := New(cfg, logger)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn, peer := net.Pipe()
+			defer peer.Close()
+			peer.SetDeadline(time.Now().Add(3 * time.Second))
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				srv.handleConn(context.Background(), conn, broadcaster.New())
+			}()
+			if _, err := bufio.NewReader(peer).ReadString('\n'); err != nil {
+				t.Fatal(err)
+			}
+			if tc.input != "" {
+				if _, err := io.WriteString(peer, tc.input); err != nil {
+					t.Fatal(err)
+				}
+			}
+			peer.Close()
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				t.Fatal("handler did not exit")
+			}
+
+			decoder := json.NewDecoder(&logs)
+			check := func(level, msg string) {
+				t.Helper()
+				var record struct{ Level, Msg, Address, Error string }
+				if err := decoder.Decode(&record); err != nil {
+					t.Fatal(err)
+				}
+				if record.Level != level || record.Msg != msg || record.Address != "pipe" || (record.Error != "") != (level == "WARN") {
+					t.Fatalf("unexpected log record: %+v", record)
+				}
+			}
+			check("DEBUG", "Клиент подключился")
+			if tc.wantWarn {
+				check("WARN", "Ошибка соединения")
+			}
+			check("DEBUG", "Клиент отключился")
+			if err := decoder.Decode(new(any)); err != io.EOF {
+				t.Fatalf("expected end of logs, got %v", err)
+			}
+		})
 	}
 }

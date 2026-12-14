@@ -19,7 +19,11 @@ func main() {
 		os.Exit(2) // The parser already reported the error.
 	}
 
-	srv, err := server.New(cfg)
+	logger, err := cfg.Logging.newLogger(os.Stdout)
+	if err != nil {
+		log.Fatal(err)
+	}
+	srv, err := server.New(cfg.Server, logger)
 	if err != nil {
 		log.Fatal(err)
 	}

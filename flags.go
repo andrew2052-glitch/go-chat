@@ -4,11 +4,16 @@ import (
 	"andrewka/chat/server"
 	"flag"
 	"fmt"
+	"log/slog"
 	"strings"
 )
 
-func parseConfig(args []string, lookupEnv func(string) (string, bool)) (server.Config, error) {
-	cfg := server.DefaultConfig()
+func parseConfig(args []string, lookupEnv func(string) (string, bool)) (appConfig, error) {
+	app := appConfig{
+		Server:  server.DefaultConfig(),
+		Logging: loggingConfig{Level: slog.LevelInfo, Format: "text"},
+	}
+	cfg := &app.Server
 	fs := flag.NewFlagSet("chat", flag.ContinueOnError)
 
 	fs.UintVar(&cfg.Port, "port", cfg.Port, "Прослушиваемый порт")
@@ -24,14 +29,17 @@ func parseConfig(args []string, lookupEnv func(string) (string, bool)) (server.C
 	fs.DurationVar(&t.Idle, "idle-timeout", t.Idle, "Время ожидания следующего сообщения")
 	fs.DurationVar(&t.Write, "write-timeout", t.Write, "Время на отправку одного сообщения")
 
+	fs.TextVar(&app.Logging.Level, "log-level", app.Logging.Level, "Уровень логирования (debug, info, warn, error)")
+	fs.StringVar(&app.Logging.Format, "log-format", app.Logging.Format, "Формат логов (text, json)")
+
 	if err := fs.Parse(args); err != nil {
-		return server.Config{}, err
+		return appConfig{}, err
 	}
 	if err := applyEnv(fs, lookupEnv); err != nil {
 		fmt.Fprintln(fs.Output(), err)
-		return server.Config{}, err
+		return appConfig{}, err
 	}
-	return cfg, nil
+	return app, nil
 }
 
 // Explicit flags win, even when the corresponding environment value is invalid.

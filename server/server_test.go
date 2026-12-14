@@ -5,10 +5,21 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net"
 	"testing"
 	"time"
 )
+
+func discardLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func TestNewRejectsNilLogger(t *testing.T) {
+	if _, err := New(Config{NoTLS: true}, nil); err == nil {
+		t.Fatal("accepted nil logger")
+	}
+}
 
 func TestLocalListener(t *testing.T) {
 	l, err := newListener(Config{NoTLS: true})
@@ -22,7 +33,7 @@ func TestLocalListener(t *testing.T) {
 }
 
 func TestNewRejectsInvalidConfig(t *testing.T) {
-	if _, err := New(Config{NoTLS: true, CertFile: "cert.pem"}); err == nil {
+	if _, err := New(Config{NoTLS: true, CertFile: "cert.pem"}, discardLogger()); err == nil {
 		t.Fatal("accepted conflicting TLS settings")
 	}
 }
@@ -30,7 +41,7 @@ func TestNewRejectsInvalidConfig(t *testing.T) {
 func TestIndependentServersAndRestart(t *testing.T) {
 	newServer := func() *Server {
 		t.Helper()
-		srv, err := New(Config{NoTLS: true})
+		srv, err := New(Config{NoTLS: true}, discardLogger())
 		if err != nil {
 			t.Fatal(err)
 		}

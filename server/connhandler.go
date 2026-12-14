@@ -9,7 +9,6 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"io"
-	"log"
 	"net"
 	"time"
 )
@@ -32,13 +31,6 @@ func newConnHandler(conn net.Conn, bc *broadcaster.Broadcaster, cfg ConnectionCo
 		input:   input,
 		encoder: json.NewEncoder(conn),
 		cfg:     cfg,
-	}
-}
-
-func handleConn(ctx context.Context, conn net.Conn, bc *broadcaster.Broadcaster, cfg ConnectionConfig) {
-	h := newConnHandler(conn, bc, cfg)
-	if err := h.serve(ctx); err != nil && ctx.Err() == nil && err != io.EOF {
-		log.Printf("Клиент %s: %v", conn.RemoteAddr(), err)
 	}
 }
 

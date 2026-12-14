@@ -98,3 +98,13 @@ go run . -no-tls -max-connections=50 -max-line-bytes=4096 -idle-timeout=10m
 go vet ./...
 go test -race ./...
 ```
+
+## Логирование
+
+По умолчанию сервер пишет текстовые логи уровня INFO и выше в stdout.
+Флаг `-log-level` (`CHAT_LOG_LEVEL`) задаёт порог вывода, например `debug`,
+`info`, `warn` или `error`. Флаг `-log-format` (`CHAT_LOG_FORMAT`) выбирает
+формат `text` или `json`.
+
+Чтобы увидеть подключение и отключение каждого клиента в JSON, запустите
+`go run . -no-tls -log-level=debug -log-format=json`.

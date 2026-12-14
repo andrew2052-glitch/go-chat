@@ -4,6 +4,8 @@ services:
     build: ./
     environment:
       CHAT_PORT: "${CHAT_PORT}"
+      CHAT_LOG_LEVEL: "${CHAT_LOG_LEVEL:-info}"
+      CHAT_LOG_FORMAT: "${CHAT_LOG_FORMAT:-text}"
       CHAT_CERT_FILE: "${PUBLIC_CERT_KEY_PATH}"
       CHAT_KEY_FILE: "${PRIVATE_CERT_KEY_PATH}"
       CHAT_MAX_CONNECTIONS: "${CHAT_MAX_CONNECTIONS:-0}"

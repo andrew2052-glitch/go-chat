@@ -4,23 +4,29 @@ import (
 	"andrewka/chat/broadcaster"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
-	"log"
+	"io"
+	"log/slog"
 	"net"
 	"sync"
 )
 
-// Server holds the configuration shared by successive runs. Use New to create it.
+// Server holds the configuration and logger shared by successive runs. Use New to create it.
 type Server struct {
-	cfg Config
+	cfg    Config
+	logger *slog.Logger
 }
 
-// New validates the configuration without opening a listener.
-func New(cfg Config) (*Server, error) {
+// New requires a non-nil logger and validates cfg without opening a listener.
+func New(cfg Config, logger *slog.Logger) (*Server, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	return &Server{cfg: cfg.withDefaults()}, nil
+	if logger == nil {
+		return nil, errors.New("logger is required")
+	}
+	return &Server{cfg: cfg.withDefaults(), logger: logger}, nil
 }
 
 // Run serves until ctx is canceled or the listener fails.
@@ -30,7 +36,7 @@ func (s *Server) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	log.Printf("Сервер слушает %s (TLS=%t)", listener.Addr(), !s.cfg.NoTLS)
+	s.logger.Info("Сервер запущен", "address", listener.Addr().String(), "tls", !s.cfg.NoTLS)
 
 	return s.serve(ctx, listener)
 }
@@ -66,11 +72,22 @@ func (s *Server) serve(parent context.Context, listener net.Listener) error {
 			go func() {
 				defer handlers.Done()
 				defer func() { <-slots }()
-				handleConn(ctx, conn, b, s.cfg.Connection)
+				s.handleConn(ctx, conn, b)
 			}()
 		default:
 			conn.Close()
 		}
+	}
+}
+
+func (s *Server) handleConn(ctx context.Context, conn net.Conn, bc *broadcaster.Broadcaster) {
+	logger := s.logger.With("address", conn.RemoteAddr().String())
+	logger.Debug("Клиент подключился")
+	defer logger.Debug("Клиент отключился")
+
+	h := newConnHandler(conn, bc, s.cfg.Connection)
+	if err := h.serve(ctx); err != nil && ctx.Err() == nil && err != io.EOF {
+		logger.Warn("Ошибка соединения", "error", err)
 	}
 }
 
