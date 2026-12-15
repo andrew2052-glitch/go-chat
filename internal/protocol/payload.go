@@ -19,3 +19,31 @@ type MessageCreatedPayload struct {
 type ErrorPayload struct {
 	Message string `json:"message"`
 }
+
+func (p SendMessagePayload) Validate() error {
+	if err := required("room_id", p.RoomID); err != nil {
+		return err
+	}
+	return required("content", p.Content)
+}
+
+func (p MessageSentPayload) Validate() error {
+	return required("message_id", p.MessageID)
+}
+
+func (p MessageCreatedPayload) Validate() error {
+	if err := required("message_id", p.MessageID); err != nil {
+		return err
+	}
+	if err := required("room_id", p.RoomID); err != nil {
+		return err
+	}
+	if err := required("sender", p.Sender); err != nil {
+		return err
+	}
+	return required("content", p.Content)
+}
+
+func (p ErrorPayload) Validate() error {
+	return required("message", p.Message)
+}

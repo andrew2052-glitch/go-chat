@@ -6,7 +6,7 @@ import (
 )
 
 // Definition binds a wire message type to its Go payload type.
-type Definition[T any] struct {
+type Definition[T Payload] struct {
 	typ Type
 }
 
@@ -36,6 +36,9 @@ func (t Type) kind() Kind {
 
 // New builds a validated envelope. Pass an empty request ID for events.
 func (d Definition[T]) New(requestID string, payload T) (Envelope, error) {
+	if err := payload.Validate(); err != nil {
+		return Envelope{}, err
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return Envelope{}, err
@@ -64,6 +67,9 @@ func (d Definition[T]) Decode(env Envelope) (T, error) {
 	var payload T
 	if err := json.Unmarshal(env.Payload, &payload); err != nil {
 		return zero, fmt.Errorf("decode %q payload: %w", d.typ, err)
+	}
+	if err := payload.Validate(); err != nil {
+		return zero, err
 	}
 	return payload, nil
 }

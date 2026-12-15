@@ -5,7 +5,12 @@ import (
 	"testing"
 )
 
-func checkDefinition[T comparable](t *testing.T, d protocol.Definition[T], kind protocol.Kind, typ protocol.Type, id string, want T) {
+type comparablePayload interface {
+	protocol.Payload
+	comparable
+}
+
+func checkDefinition[T comparablePayload](t *testing.T, d protocol.Definition[T], kind protocol.Kind, typ protocol.Type, id string, want T) {
 	t.Helper()
 	env, err := d.New(id, want)
 	if err != nil {
@@ -52,10 +57,10 @@ func TestDefinitionRejectsWrongType(t *testing.T) {
 }
 
 func TestDefinitionValidation(t *testing.T) {
-	if _, err := protocol.SendMessage.New("", protocol.SendMessagePayload{}); err == nil {
+	if _, err := protocol.SendMessage.New("", protocol.SendMessagePayload{RoomID: "general", Content: "hello"}); err == nil {
 		t.Fatal("accepted command without request ID")
 	}
-	if _, err := protocol.MessageCreated.New("42", protocol.MessageCreatedPayload{}); err == nil {
+	if _, err := protocol.MessageCreated.New("42", protocol.MessageCreatedPayload{MessageID: "1", RoomID: "general", Sender: "Alice", Content: "hello"}); err == nil {
 		t.Fatal("accepted event with request ID")
 	}
 	env := protocol.Envelope{Kind: protocol.KindResponse, Type: protocol.TypeSendMessage, RequestID: "42", Payload: []byte("{}")}
