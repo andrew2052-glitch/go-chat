@@ -25,8 +25,13 @@ const CodeInvalidID ValidationCode = "invalid_id"
 // CodeInvalidTime indicates a timestamp with a nonzero UTC offset.
 const CodeInvalidTime ValidationCode = "invalid_time"
 
+// CodeInvalidVersion indicates a non-positive protocol version.
+const CodeInvalidVersion ValidationCode = "invalid_version"
+
 func (c ValidationCode) message() string {
 	switch c {
+	case CodeInvalidVersion:
+		return "Версия протокола должна быть положительным целым числом"
 	case CodeRequired:
 		return "Заполните обязательное поле"
 	case CodeInvalidTime:

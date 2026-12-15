@@ -11,24 +11,27 @@ type Definition[T Payload] struct {
 }
 
 var (
-	SendMessage    = Definition[SendMessagePayload]{typ: TypeSendMessage}
-	MessageSent    = Definition[MessageSentPayload]{typ: TypeMessageSent}
-	MessageCreated = Definition[MessageCreatedPayload]{typ: TypeMessageCreated}
-	RoomNotFound   = Definition[ErrorPayload]{typ: TypeRoomNotFound}
-	InvalidRequest = Definition[ErrorPayload]{typ: TypeInvalidRequest}
-	InvalidPayload = Definition[ValidationErrorPayload]{typ: TypeInvalidPayload}
-	UnknownCommand = Definition[ErrorPayload]{typ: TypeUnknownCommand}
+	Hello              = Definition[HelloPayload]{typ: TypeHello}
+	Welcome            = Definition[WelcomePayload]{typ: TypeWelcome}
+	UnsupportedVersion = Definition[UnsupportedVersionPayload]{typ: TypeUnsupportedVersion}
+	SendMessage        = Definition[SendMessagePayload]{typ: TypeSendMessage}
+	MessageSent        = Definition[MessageSentPayload]{typ: TypeMessageSent}
+	MessageCreated     = Definition[MessageCreatedPayload]{typ: TypeMessageCreated}
+	RoomNotFound       = Definition[ErrorPayload]{typ: TypeRoomNotFound}
+	InvalidRequest     = Definition[ErrorPayload]{typ: TypeInvalidRequest}
+	InvalidPayload     = Definition[ValidationErrorPayload]{typ: TypeInvalidPayload}
+	UnknownCommand     = Definition[ErrorPayload]{typ: TypeUnknownCommand}
 )
 
 func (t Type) kind() Kind {
 	switch t {
-	case TypeSendMessage:
+	case TypeHello, TypeSendMessage:
 		return KindCommand
-	case TypeMessageSent:
+	case TypeWelcome, TypeMessageSent:
 		return KindResponse
 	case TypeMessageCreated:
 		return KindEvent
-	case TypeRoomNotFound, TypeInvalidRequest, TypeInvalidPayload, TypeUnknownCommand:
+	case TypeUnsupportedVersion, TypeRoomNotFound, TypeInvalidRequest, TypeInvalidPayload, TypeUnknownCommand:
 		return KindError
 	default:
 		return ""

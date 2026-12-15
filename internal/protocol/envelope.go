@@ -21,13 +21,16 @@ const (
 type Type string
 
 const (
-	TypeSendMessage    Type = "send_message"
-	TypeMessageSent    Type = "message_sent"
-	TypeMessageCreated Type = "message_created"
-	TypeRoomNotFound   Type = "room_not_found"
-	TypeInvalidRequest Type = "invalid_request"
-	TypeInvalidPayload Type = "invalid_payload"
-	TypeUnknownCommand Type = "unknown_command"
+	TypeHello              Type = "hello"
+	TypeWelcome            Type = "welcome"
+	TypeUnsupportedVersion Type = "unsupported_version"
+	TypeSendMessage        Type = "send_message"
+	TypeMessageSent        Type = "message_sent"
+	TypeMessageCreated     Type = "message_created"
+	TypeRoomNotFound       Type = "room_not_found"
+	TypeInvalidRequest     Type = "invalid_request"
+	TypeInvalidPayload     Type = "invalid_payload"
+	TypeUnknownCommand     Type = "unknown_command"
 )
 
 // Envelope carries one command, response, event or error. Payload is decoded
