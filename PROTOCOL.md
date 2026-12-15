@@ -30,7 +30,7 @@ LF, получатель также принимает CRLF. Переводы с
 | `command` | Клиент → сервер | `send_message` | Обязателен |
 | `response` | Сервер → автор команды | `message_sent` | Обязателен, совпадает с командой |
 | `event` | Сервер → участники | `message_created` | Поле отсутствует |
-| `error` | Сервер → клиент | `invalid_request`, `unknown_command`, `room_not_found` | Возвращается, если известен |
+| `error` | Сервер → клиент | `invalid_request`, `invalid_payload`, `unknown_command`, `room_not_found` | Возвращается, если известен |
 
 ## Пример обмена
 
@@ -60,6 +60,16 @@ LF, получатель также принимает CRLF. Переводы с
 {"kind":"error","type":"room_not_found","request_id":"42","payload":{"message":"Комната не существует"}}
 ```
 
+Если в команде отсутствует обязательное поле или оно пустое, сервер
+возвращает `invalid_payload` с идентификатором команды. Поле `field` содержит
+имя поля в JSON, `code` — причину ошибки. Пока определён только код `required`.
+Клиент использует эти два поля для обработки ошибки и может показать
+пользователю текст из `message`.
+
+```json
+{"kind":"error","type":"invalid_payload","request_id":"42","payload":{"field":"content","code":"required","message":"Заполните обязательное поле"}}
+```
+
 При повреждённом JSON идентификатор может быть недоступен.
 
 ```json
@@ -77,7 +87,8 @@ LF, получатель также принимает CRLF. Переводы с
 | `send_message` | `room_id`, `content` |
 | `message_sent` | `message_id` |
 | `message_created` | `message_id`, `room_id`, `sender`, `content` |
-| Все ошибки | `message` |
+| `invalid_payload` | `field`, `code`, `message` |
+| Остальные ошибки | `message` |
 
 Каждое поле должно содержать хотя бы один непробельный символ. Проверка
 сохраняет исходное значение, включая пробелы и переводы строк.

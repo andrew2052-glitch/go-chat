@@ -16,6 +16,7 @@ var (
 	MessageCreated = Definition[MessageCreatedPayload]{typ: TypeMessageCreated}
 	RoomNotFound   = Definition[ErrorPayload]{typ: TypeRoomNotFound}
 	InvalidRequest = Definition[ErrorPayload]{typ: TypeInvalidRequest}
+	InvalidPayload = Definition[ValidationErrorPayload]{typ: TypeInvalidPayload}
 	UnknownCommand = Definition[ErrorPayload]{typ: TypeUnknownCommand}
 )
 
@@ -27,7 +28,7 @@ func (t Type) kind() Kind {
 		return KindResponse
 	case TypeMessageCreated:
 		return KindEvent
-	case TypeRoomNotFound, TypeInvalidRequest, TypeUnknownCommand:
+	case TypeRoomNotFound, TypeInvalidRequest, TypeInvalidPayload, TypeUnknownCommand:
 		return KindError
 	default:
 		return ""
@@ -37,7 +38,7 @@ func (t Type) kind() Kind {
 // New builds a validated envelope. Pass an empty request ID for events.
 func (d Definition[T]) New(requestID string, payload T) (Envelope, error) {
 	if err := payload.Validate(); err != nil {
-		return Envelope{}, err
+		return Envelope{}, fmt.Errorf("validate %q payload: %w", d.typ, err)
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -69,7 +70,7 @@ func (d Definition[T]) Decode(env Envelope) (T, error) {
 		return zero, fmt.Errorf("decode %q payload: %w", d.typ, err)
 	}
 	if err := payload.Validate(); err != nil {
-		return zero, err
+		return zero, fmt.Errorf("validate %q payload: %w", d.typ, err)
 	}
 	return payload, nil
 }

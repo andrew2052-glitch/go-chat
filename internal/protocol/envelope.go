@@ -26,6 +26,7 @@ const (
 	TypeMessageCreated Type = "message_created"
 	TypeRoomNotFound   Type = "room_not_found"
 	TypeInvalidRequest Type = "invalid_request"
+	TypeInvalidPayload Type = "invalid_payload"
 	TypeUnknownCommand Type = "unknown_command"
 )
 

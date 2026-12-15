@@ -2,9 +2,20 @@ package protocol_test
 
 import (
 	"andrewka/chat/internal/protocol"
-	"strings"
+	"errors"
 	"testing"
 )
+
+func checkRequiredError(t *testing.T, err error, field string) {
+	t.Helper()
+	var got *protocol.ValidationError
+	if !errors.As(err, &got) {
+		t.Fatalf("expected *protocol.ValidationError, got %v", err)
+	}
+	if got.Field != field || got.Code != protocol.CodeRequired {
+		t.Fatalf("expected required field %q, got %+v", field, got)
+	}
+}
 
 func TestRequiredPayloadFields(t *testing.T) {
 	for _, tc := range []struct {
@@ -22,23 +33,21 @@ func TestRequiredPayloadFields(t *testing.T) {
 		{"error description", protocol.ErrorPayload{Message: "\n"}, "message"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.payload.Validate(); err == nil || !strings.Contains(err.Error(), tc.field) {
-				t.Fatalf("expected error naming %s, got %v", tc.field, err)
-			}
+			checkRequiredError(t, tc.payload.Validate(), tc.field)
 		})
 	}
 }
 
 func TestSendMessageValidation(t *testing.T) {
-	if _, err := protocol.SendMessage.New("42", protocol.SendMessagePayload{RoomID: "general", Content: "  "}); err == nil {
-		t.Fatal("accepted blank outgoing message")
-	}
+	_, err := protocol.SendMessage.New("42", protocol.SendMessagePayload{RoomID: "general", Content: "  "})
+	checkRequiredError(t, err, "content")
 	env, err := protocol.Decode([]byte(`{"kind":"command","type":"send_message","request_id":"42","payload":{"room_id":"general"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, err := protocol.SendMessage.Decode(env)
-	if err == nil || got != (protocol.SendMessagePayload{}) {
+	checkRequiredError(t, err, "content")
+	if got != (protocol.SendMessagePayload{}) {
 		t.Fatalf("expected zero value and error for missing content, got %+v, %v", got, err)
 	}
 }

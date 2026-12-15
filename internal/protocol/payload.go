@@ -1,5 +1,7 @@
 package protocol
 
+import "fmt"
+
 type SendMessagePayload struct {
 	RoomID  string `json:"room_id"`
 	Content string `json:"content"`
@@ -45,5 +47,24 @@ func (p MessageCreatedPayload) Validate() error {
 }
 
 func (p ErrorPayload) Validate() error {
+	return required("message", p.Message)
+}
+
+type ValidationErrorPayload struct {
+	Field   string         `json:"field"`
+	Code    ValidationCode `json:"code"`
+	Message string         `json:"message"`
+}
+
+func (p ValidationErrorPayload) Validate() error {
+	if err := required("field", p.Field); err != nil {
+		return err
+	}
+	if err := required("code", string(p.Code)); err != nil {
+		return err
+	}
+	if p.Code != CodeRequired {
+		return fmt.Errorf("unknown validation code %q", p.Code)
+	}
 	return required("message", p.Message)
 }

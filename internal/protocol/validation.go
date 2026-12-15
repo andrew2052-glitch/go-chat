@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -10,9 +11,42 @@ type Payload interface {
 	Validate() error
 }
 
+// ValidationCode identifies the rule a payload field violated.
+type ValidationCode string
+
+// CodeRequired indicates a missing, empty or whitespace-only field.
+const CodeRequired ValidationCode = "required"
+
+// ValidationError identifies a field by its JSON name and the failed rule.
+type ValidationError struct {
+	Field string
+	Code  ValidationCode
+}
+
+func (e *ValidationError) Error() string {
+	return fmt.Sprintf("validation failed for field %q: %s", e.Field, e.Code)
+}
+
 func required(field, value string) error {
 	if strings.TrimSpace(value) == "" {
-		return fmt.Errorf("%s is required", field)
+		return &ValidationError{Field: field, Code: CodeRequired}
 	}
 	return nil
+}
+
+// NewInvalidPayload builds a client response from a command validation failure.
+// It returns unrelated errors unchanged so the caller can handle them separately.
+func NewInvalidPayload(requestID string, err error) (Envelope, error) {
+	if err == nil {
+		return Envelope{}, errors.New("expected a validation error")
+	}
+	var failure *ValidationError
+	if !errors.As(err, &failure) || failure == nil {
+		return Envelope{}, err
+	}
+	return InvalidPayload.New(requestID, ValidationErrorPayload{
+		Field:   failure.Field,
+		Code:    failure.Code,
+		Message: "Заполните обязательное поле",
+	})
 }
