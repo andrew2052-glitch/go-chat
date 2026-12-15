@@ -1,6 +1,9 @@
 package protocol
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 type SendMessagePayload struct {
 	RoomID  string `json:"room_id"`
@@ -8,14 +11,16 @@ type SendMessagePayload struct {
 }
 
 type MessageSentPayload struct {
-	MessageID string `json:"message_id"`
+	MessageID string    `json:"message_id"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type MessageCreatedPayload struct {
-	MessageID string `json:"message_id"`
-	RoomID    string `json:"room_id"`
-	Sender    string `json:"sender"`
-	Content   string `json:"content"`
+	MessageID string    `json:"message_id"`
+	CreatedAt time.Time `json:"created_at"`
+	RoomID    string    `json:"room_id"`
+	Sender    string    `json:"sender"`
+	Content   string    `json:"content"`
 }
 
 type ErrorPayload struct {
@@ -30,7 +35,10 @@ func (p SendMessagePayload) Validate() error {
 }
 
 func (p MessageSentPayload) Validate() error {
-	return persistentID("message_id", p.MessageID)
+	if err := persistentID("message_id", p.MessageID); err != nil {
+		return err
+	}
+	return validateCreatedAt(p.CreatedAt)
 }
 
 func (p MessageCreatedPayload) Validate() error {
@@ -43,7 +51,20 @@ func (p MessageCreatedPayload) Validate() error {
 	if err := required("sender", p.Sender); err != nil {
 		return err
 	}
-	return required("content", p.Content)
+	if err := required("content", p.Content); err != nil {
+		return err
+	}
+	return validateCreatedAt(p.CreatedAt)
+}
+
+func validateCreatedAt(value time.Time) error {
+	if value.IsZero() {
+		return &ValidationError{Field: "created_at", Code: CodeRequired}
+	}
+	if _, offset := value.Zone(); offset != 0 {
+		return &ValidationError{Field: "created_at", Code: CodeInvalidTime}
+	}
+	return nil
 }
 
 func (p ErrorPayload) Validate() error {

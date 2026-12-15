@@ -22,10 +22,15 @@ const CodeRequired ValidationCode = "required"
 // CodeInvalidID indicates a non-empty ID with an incorrect format.
 const CodeInvalidID ValidationCode = "invalid_id"
 
+// CodeInvalidTime indicates a timestamp with a nonzero UTC offset.
+const CodeInvalidTime ValidationCode = "invalid_time"
+
 func (c ValidationCode) message() string {
 	switch c {
 	case CodeRequired:
 		return "Заполните обязательное поле"
+	case CodeInvalidTime:
+		return "Укажите время в UTC"
 	case CodeInvalidID:
 		return "Ожидается UUID v7 в нижнем регистре с дефисами"
 	default:

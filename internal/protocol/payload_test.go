@@ -55,3 +55,25 @@ func TestSendMessageValidation(t *testing.T) {
 func TestValidationPreservesWhitespace(t *testing.T) {
 	checkDefinition(t, protocol.SendMessage, protocol.KindCommand, protocol.TypeSendMessage, "42", protocol.SendMessagePayload{RoomID: "01945f12-2a80-7000-8000-0123456789ab", Content: "  привет\nмир  "})
 }
+
+func TestCreatedAt(t *testing.T) {
+	const messageID = "01945f12-2a81-7000-8000-0123456789ab"
+	_, err := protocol.MessageSent.New("007", protocol.MessageSentPayload{MessageID: messageID})
+	checkRequiredError(t, err, "created_at")
+	_, err = protocol.MessageCreated.New("", protocol.MessageCreatedPayload{
+		MessageID: messageID, RoomID: "01945f12-2a80-7000-8000-0123456789ab", Sender: "Alice", Content: "hello",
+	})
+	checkRequiredError(t, err, "created_at")
+
+	for _, suffix := range []string{"", `,"created_at":null`, `,"created_at":"0001-01-01T00:00:00Z"`} {
+		env := protocol.Envelope{Kind: protocol.KindResponse, Type: protocol.TypeMessageSent, RequestID: "007", Payload: []byte(`{"message_id":"` + messageID + `"` + suffix + "}")}
+		_, err := protocol.MessageSent.Decode(env)
+		checkRequiredError(t, err, "created_at")
+	}
+	env := protocol.Envelope{Kind: protocol.KindEvent, Type: protocol.TypeMessageCreated, Payload: []byte(`{"message_id":"01945f12-2a81-7000-8000-0123456789ab","room_id":"01945f12-2a80-7000-8000-0123456789ab","sender":"Alice","content":"hello","created_at":"2025-01-13T12:50:13+03:00"}`)}
+	_, err = protocol.MessageCreated.Decode(env)
+	var failure *protocol.ValidationError
+	if !errors.As(err, &failure) || failure.Field != "created_at" || failure.Code != protocol.CodeInvalidTime {
+		t.Fatalf("unexpected offset error: %v", err)
+	}
+}

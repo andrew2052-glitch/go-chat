@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"testing"
+	"time"
 )
 
 func TestEnvelopeRoundTrip(t *testing.T) {
+	createdAt := time.Date(2025, 1, 13, 9, 50, 13, 123000000, time.UTC)
 	for _, tc := range []struct {
 		kind    Kind
 		typ     Type
@@ -14,8 +16,8 @@ func TestEnvelopeRoundTrip(t *testing.T) {
 		payload any
 	}{
 		{KindCommand, TypeSendMessage, "42", SendMessagePayload{RoomID: "01945f12-2a80-7000-8000-0123456789ab", Content: "Привет!\nКак дела?"}},
-		{KindResponse, TypeMessageSent, "42", MessageSentPayload{MessageID: "01945f12-2a81-7000-8000-0123456789ab"}},
-		{KindEvent, TypeMessageCreated, "", MessageCreatedPayload{MessageID: "01945f12-2a81-7000-8000-0123456789ab", RoomID: "01945f12-2a80-7000-8000-0123456789ab", Sender: "Alice", Content: "Hello"}},
+		{KindResponse, TypeMessageSent, "42", MessageSentPayload{CreatedAt: createdAt, MessageID: "01945f12-2a81-7000-8000-0123456789ab"}},
+		{KindEvent, TypeMessageCreated, "", MessageCreatedPayload{CreatedAt: createdAt, MessageID: "01945f12-2a81-7000-8000-0123456789ab", RoomID: "01945f12-2a80-7000-8000-0123456789ab", Sender: "Alice", Content: "Hello"}},
 		{KindError, TypeRoomNotFound, "42", ErrorPayload{Message: "Комната не существует"}},
 		{KindError, TypeInvalidRequest, "", ErrorPayload{Message: "Некорректный запрос"}},
 	} {
