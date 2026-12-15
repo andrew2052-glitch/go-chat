@@ -1,0 +1,71 @@
+package protocol_test
+
+import (
+	"andrewka/chat/internal/protocol"
+	"testing"
+)
+
+func checkDefinition[T comparable](t *testing.T, d protocol.Definition[T], kind protocol.Kind, typ protocol.Type, id string, want T) {
+	t.Helper()
+	env, err := d.New(id, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.Kind != kind || env.Type != typ || env.RequestID != id {
+		t.Fatalf("unexpected envelope: %+v", env)
+	}
+	data, err := protocol.Encode(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	received, err := protocol.Decode(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.Decode(received)
+	if err != nil || got != want {
+		t.Fatalf("%s: got %+v, %v; want %+v", typ, got, err, want)
+	}
+}
+
+func TestDefinitions(t *testing.T) {
+	checkDefinition(t, protocol.SendMessage, protocol.KindCommand, protocol.TypeSendMessage, "007", protocol.SendMessagePayload{RoomID: "general", Content: "Hello"})
+	checkDefinition(t, protocol.MessageSent, protocol.KindResponse, protocol.TypeMessageSent, "007", protocol.MessageSentPayload{MessageID: "123"})
+	checkDefinition(t, protocol.MessageCreated, protocol.KindEvent, protocol.TypeMessageCreated, "", protocol.MessageCreatedPayload{RoomID: "general", MessageID: "123", Sender: "Alice", Content: "Hello"})
+	body := protocol.ErrorPayload{Message: "error"}
+	checkDefinition(t, protocol.RoomNotFound, protocol.KindError, protocol.TypeRoomNotFound, "007", body)
+	checkDefinition(t, protocol.UnknownCommand, protocol.KindError, protocol.TypeUnknownCommand, "008", body)
+	checkDefinition(t, protocol.InvalidRequest, protocol.KindError, protocol.TypeInvalidRequest, "", body)
+}
+
+func TestDefinitionRejectsWrongType(t *testing.T) {
+	env, err := protocol.RoomNotFound.New("42", protocol.ErrorPayload{Message: "missing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := protocol.SendMessage.Decode(env); err == nil {
+		t.Fatal("decoded error as command")
+	}
+	if _, err := protocol.InvalidRequest.Decode(env); err == nil {
+		t.Fatal("accepted different error with same payload type")
+	}
+}
+
+func TestDefinitionValidation(t *testing.T) {
+	if _, err := protocol.SendMessage.New("", protocol.SendMessagePayload{}); err == nil {
+		t.Fatal("accepted command without request ID")
+	}
+	if _, err := protocol.MessageCreated.New("42", protocol.MessageCreatedPayload{}); err == nil {
+		t.Fatal("accepted event with request ID")
+	}
+	env := protocol.Envelope{Kind: protocol.KindResponse, Type: protocol.TypeSendMessage, RequestID: "42", Payload: []byte("{}")}
+	if _, err := protocol.SendMessage.Decode(env); err == nil {
+		t.Fatal("accepted wrong kind")
+	}
+	env.Kind = protocol.KindCommand
+	env.Payload = []byte(`{"room_id":"general","content":123}`)
+	got, err := protocol.SendMessage.Decode(env)
+	if err == nil || got != (protocol.SendMessagePayload{}) {
+		t.Fatalf("expected zero value on invalid content, got %+v, %v", got, err)
+	}
+}

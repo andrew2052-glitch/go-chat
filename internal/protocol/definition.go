@@ -1,0 +1,69 @@
+package protocol
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+// Definition binds a wire message type to its Go payload type.
+type Definition[T any] struct {
+	typ Type
+}
+
+var (
+	SendMessage    = Definition[SendMessagePayload]{typ: TypeSendMessage}
+	MessageSent    = Definition[MessageSentPayload]{typ: TypeMessageSent}
+	MessageCreated = Definition[MessageCreatedPayload]{typ: TypeMessageCreated}
+	RoomNotFound   = Definition[ErrorPayload]{typ: TypeRoomNotFound}
+	InvalidRequest = Definition[ErrorPayload]{typ: TypeInvalidRequest}
+	UnknownCommand = Definition[ErrorPayload]{typ: TypeUnknownCommand}
+)
+
+func (t Type) kind() Kind {
+	switch t {
+	case TypeSendMessage:
+		return KindCommand
+	case TypeMessageSent:
+		return KindResponse
+	case TypeMessageCreated:
+		return KindEvent
+	case TypeRoomNotFound, TypeInvalidRequest, TypeUnknownCommand:
+		return KindError
+	default:
+		return ""
+	}
+}
+
+// New builds a validated envelope. Pass an empty request ID for events.
+func (d Definition[T]) New(requestID string, payload T) (Envelope, error) {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return Envelope{}, err
+	}
+	env := Envelope{
+		Kind:      d.typ.kind(),
+		Type:      d.typ,
+		RequestID: requestID,
+		Payload:   data,
+	}
+	if err := env.Validate(); err != nil {
+		return Envelope{}, err
+	}
+	return env, nil
+}
+
+// Decode checks the envelope before decoding its payload into T.
+func (d Definition[T]) Decode(env Envelope) (T, error) {
+	var zero T
+	if env.Type != d.typ {
+		return zero, fmt.Errorf("expected message type %q, got %q", d.typ, env.Type)
+	}
+	if err := env.Validate(); err != nil {
+		return zero, err
+	}
+	var payload T
+	if err := json.Unmarshal(env.Payload, &payload); err != nil {
+		return zero, fmt.Errorf("decode %q payload: %w", d.typ, err)
+	}
+	return payload, nil
+}

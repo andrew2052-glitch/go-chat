@@ -56,17 +56,8 @@ func (e Envelope) Validate() error {
 		return fmt.Errorf("unknown kind %q", e.Kind)
 	}
 
-	var expected Kind
-	switch e.Type {
-	case TypeSendMessage:
-		expected = KindCommand
-	case TypeMessageSent:
-		expected = KindResponse
-	case TypeMessageCreated:
-		expected = KindEvent
-	case TypeRoomNotFound, TypeInvalidRequest, TypeUnknownCommand:
-		expected = KindError
-	default:
+	expected := e.Type.kind()
+	if expected == "" {
 		return fmt.Errorf("unknown type %q", e.Type)
 	}
 	if e.Kind != expected {
