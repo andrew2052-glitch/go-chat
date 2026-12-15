@@ -23,21 +23,21 @@ type ErrorPayload struct {
 }
 
 func (p SendMessagePayload) Validate() error {
-	if err := required("room_id", p.RoomID); err != nil {
+	if err := persistentID("room_id", p.RoomID); err != nil {
 		return err
 	}
 	return required("content", p.Content)
 }
 
 func (p MessageSentPayload) Validate() error {
-	return required("message_id", p.MessageID)
+	return persistentID("message_id", p.MessageID)
 }
 
 func (p MessageCreatedPayload) Validate() error {
-	if err := required("message_id", p.MessageID); err != nil {
+	if err := persistentID("message_id", p.MessageID); err != nil {
 		return err
 	}
-	if err := required("room_id", p.RoomID); err != nil {
+	if err := persistentID("room_id", p.RoomID); err != nil {
 		return err
 	}
 	if err := required("sender", p.Sender); err != nil {
@@ -63,7 +63,7 @@ func (p ValidationErrorPayload) Validate() error {
 	if err := required("code", string(p.Code)); err != nil {
 		return err
 	}
-	if p.Code != CodeRequired {
+	if p.Code.message() == "" {
 		return fmt.Errorf("unknown validation code %q", p.Code)
 	}
 	return required("message", p.Message)

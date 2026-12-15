@@ -24,12 +24,12 @@ func TestRequiredPayloadFields(t *testing.T) {
 		field   string
 	}{
 		{"command room", protocol.SendMessagePayload{Content: "hello"}, "room_id"},
-		{"command text", protocol.SendMessagePayload{RoomID: "general", Content: " \t\n"}, "content"},
+		{"command text", protocol.SendMessagePayload{RoomID: "01945f12-2a80-7000-8000-0123456789ab", Content: " \t\n"}, "content"},
 		{"response ID", protocol.MessageSentPayload{MessageID: " "}, "message_id"},
-		{"event ID", protocol.MessageCreatedPayload{RoomID: "general", Sender: "Alice", Content: "hello"}, "message_id"},
-		{"event room", protocol.MessageCreatedPayload{MessageID: "1", Sender: "Alice", Content: "hello"}, "room_id"},
-		{"event sender", protocol.MessageCreatedPayload{MessageID: "1", RoomID: "general", Sender: "\u00a0", Content: "hello"}, "sender"},
-		{"event text", protocol.MessageCreatedPayload{MessageID: "1", RoomID: "general", Sender: "Alice"}, "content"},
+		{"event ID", protocol.MessageCreatedPayload{RoomID: "01945f12-2a80-7000-8000-0123456789ab", Sender: "Alice", Content: "hello"}, "message_id"},
+		{"event room", protocol.MessageCreatedPayload{MessageID: "01945f12-2a81-7000-8000-0123456789ab", Sender: "Alice", Content: "hello"}, "room_id"},
+		{"event sender", protocol.MessageCreatedPayload{MessageID: "01945f12-2a81-7000-8000-0123456789ab", RoomID: "01945f12-2a80-7000-8000-0123456789ab", Sender: "\u00a0", Content: "hello"}, "sender"},
+		{"event text", protocol.MessageCreatedPayload{MessageID: "01945f12-2a81-7000-8000-0123456789ab", RoomID: "01945f12-2a80-7000-8000-0123456789ab", Sender: "Alice"}, "content"},
 		{"error description", protocol.ErrorPayload{Message: "\n"}, "message"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -39,9 +39,9 @@ func TestRequiredPayloadFields(t *testing.T) {
 }
 
 func TestSendMessageValidation(t *testing.T) {
-	_, err := protocol.SendMessage.New("42", protocol.SendMessagePayload{RoomID: "general", Content: "  "})
+	_, err := protocol.SendMessage.New("42", protocol.SendMessagePayload{RoomID: "01945f12-2a80-7000-8000-0123456789ab", Content: "  "})
 	checkRequiredError(t, err, "content")
-	env, err := protocol.Decode([]byte(`{"kind":"command","type":"send_message","request_id":"42","payload":{"room_id":"general"}}`))
+	env, err := protocol.Decode([]byte(`{"kind":"command","type":"send_message","request_id":"42","payload":{"room_id":"01945f12-2a80-7000-8000-0123456789ab"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,5 +53,5 @@ func TestSendMessageValidation(t *testing.T) {
 }
 
 func TestValidationPreservesWhitespace(t *testing.T) {
-	checkDefinition(t, protocol.SendMessage, protocol.KindCommand, protocol.TypeSendMessage, "42", protocol.SendMessagePayload{RoomID: "general", Content: "  привет\nмир  "})
+	checkDefinition(t, protocol.SendMessage, protocol.KindCommand, protocol.TypeSendMessage, "42", protocol.SendMessagePayload{RoomID: "01945f12-2a80-7000-8000-0123456789ab", Content: "  привет\nмир  "})
 }

@@ -13,9 +13,9 @@ func TestEnvelopeRoundTrip(t *testing.T) {
 		id      string
 		payload any
 	}{
-		{KindCommand, TypeSendMessage, "42", SendMessagePayload{RoomID: "general", Content: "Привет!\nКак дела?"}},
-		{KindResponse, TypeMessageSent, "42", MessageSentPayload{MessageID: "123"}},
-		{KindEvent, TypeMessageCreated, "", MessageCreatedPayload{MessageID: "123", RoomID: "general", Sender: "Alice", Content: "Hello"}},
+		{KindCommand, TypeSendMessage, "42", SendMessagePayload{RoomID: "01945f12-2a80-7000-8000-0123456789ab", Content: "Привет!\nКак дела?"}},
+		{KindResponse, TypeMessageSent, "42", MessageSentPayload{MessageID: "01945f12-2a81-7000-8000-0123456789ab"}},
+		{KindEvent, TypeMessageCreated, "", MessageCreatedPayload{MessageID: "01945f12-2a81-7000-8000-0123456789ab", RoomID: "01945f12-2a80-7000-8000-0123456789ab", Sender: "Alice", Content: "Hello"}},
 		{KindError, TypeRoomNotFound, "42", ErrorPayload{Message: "Комната не существует"}},
 		{KindError, TypeInvalidRequest, "", ErrorPayload{Message: "Некорректный запрос"}},
 	} {
@@ -40,7 +40,7 @@ func TestEnvelopeRoundTrip(t *testing.T) {
 }
 
 func TestDecodeCommand(t *testing.T) {
-	data := []byte(`{"kind":"command","type":"send_message","request_id":"007","payload":{"room_id":"general","content":"Hello"}}`)
+	data := []byte(`{"kind":"command","type":"send_message","request_id":"007","payload":{"room_id":"01945f12-2a80-7000-8000-0123456789ab","content":"Hello"}}`)
 	cmd, err := Decode(data)
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func TestDecodeCommand(t *testing.T) {
 	if err := json.Unmarshal(cmd.Payload, &body); err != nil {
 		t.Fatal(err)
 	}
-	if cmd.RequestID != "007" || body.RoomID != "general" || body.Content != "Hello" {
+	if cmd.RequestID != "007" || body.RoomID != "01945f12-2a80-7000-8000-0123456789ab" || body.Content != "Hello" {
 		t.Fatalf("got %+v, %+v", cmd, body)
 	}
 }

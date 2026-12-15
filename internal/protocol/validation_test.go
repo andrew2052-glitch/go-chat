@@ -9,7 +9,7 @@ import (
 )
 
 func TestNewInvalidPayload(t *testing.T) {
-	cmd, err := protocol.Decode([]byte(`{"kind":"command","type":"send_message","request_id":"007","payload":{"room_id":"general"}}`))
+	cmd, err := protocol.Decode([]byte(`{"kind":"command","type":"send_message","request_id":"007","payload":{"room_id":"01945f12-2a80-7000-8000-0123456789ab"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,5 +63,26 @@ func TestNewInvalidPayloadRejectsUnrelatedErrors(t *testing.T) {
 	}
 	if _, err := protocol.NewInvalidPayload("42", nil); err == nil {
 		t.Fatal("accepted nil error")
+	}
+}
+
+func TestInvalidID(t *testing.T) {
+	cmd, err := protocol.Decode([]byte(`{"kind":"command","type":"send_message","request_id":"client-007","payload":{"room_id":"general","content":"hello"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = protocol.SendMessage.Decode(cmd)
+	reply, err := protocol.NewInvalidPayload(cmd.RequestID, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := protocol.InvalidPayload.Decode(reply)
+	if err != nil || reply.RequestID != "client-007" || body.Field != "room_id" || body.Code != protocol.CodeInvalidID {
+		t.Fatalf("unexpected reply %+v: %v", reply, err)
+	}
+	_, err = protocol.MessageSent.New("007", protocol.MessageSentPayload{MessageID: "123"})
+	var failure *protocol.ValidationError
+	if !errors.As(err, &failure) || failure.Field != "message_id" || failure.Code != protocol.CodeInvalidID {
+		t.Fatalf("unexpected message ID error: %v", err)
 	}
 }

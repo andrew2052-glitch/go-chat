@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"andrewka/chat/internal/id"
 )
 
 // Payload validates fields without consulting session or room state.
@@ -16,6 +18,30 @@ type ValidationCode string
 
 // CodeRequired indicates a missing, empty or whitespace-only field.
 const CodeRequired ValidationCode = "required"
+
+// CodeInvalidID indicates a non-empty ID with an incorrect format.
+const CodeInvalidID ValidationCode = "invalid_id"
+
+func (c ValidationCode) message() string {
+	switch c {
+	case CodeRequired:
+		return "Заполните обязательное поле"
+	case CodeInvalidID:
+		return "Ожидается UUID v7 в нижнем регистре с дефисами"
+	default:
+		return ""
+	}
+}
+
+func persistentID(field, value string) error {
+	if err := required(field, value); err != nil {
+		return err
+	}
+	if !id.IsPersistent(value) {
+		return &ValidationError{Field: field, Code: CodeInvalidID}
+	}
+	return nil
+}
 
 // ValidationError identifies a field by its JSON name and the failed rule.
 type ValidationError struct {
@@ -47,6 +73,6 @@ func NewInvalidPayload(requestID string, err error) (Envelope, error) {
 	return InvalidPayload.New(requestID, ValidationErrorPayload{
 		Field:   failure.Field,
 		Code:    failure.Code,
-		Message: "Заполните обязательное поле",
+		Message: failure.Code.message(),
 	})
 }
