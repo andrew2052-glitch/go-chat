@@ -4,6 +4,7 @@ package session
 import (
 	"errors"
 
+	"andrewka/chat/internal/id"
 	"andrewka/chat/internal/protocol"
 )
 
@@ -12,11 +13,24 @@ var (
 	ErrSessionClosed     = errors.New("session closed")
 )
 
-// Session is owned by one connection handler. Its zero value is connected.
+// Session is owned by one connection handler. Use New to allocate its ID.
 type Session struct {
+	id      string
 	state   State
 	version int
 }
+
+// New creates a connected session with a fresh UUIDv4.
+func New() (*Session, error) {
+	sessionID, err := id.NewSession()
+	if err != nil {
+		return nil, err
+	}
+	return &Session{id: sessionID, state: StateConnected}, nil
+}
+
+// ID returns the session identifier, or an empty string for a zero-value Session.
+func (s *Session) ID() string { return s.id }
 
 func (s *Session) State() State { return s.state }
 

@@ -6,7 +6,40 @@ import (
 
 	"andrewka/chat/internal/protocol"
 	"andrewka/chat/internal/session"
+
+	"github.com/google/uuid"
 )
+
+func newSession(t *testing.T) *session.Session {
+	t.Helper()
+	s, err := session.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestSessionID(t *testing.T) {
+	s := newSession(t)
+	initial := s.ID()
+	u, err := uuid.Parse(initial)
+	if err != nil || u.Version() != 4 || u.Variant() != uuid.RFC4122 {
+		t.Fatalf("expected UUIDv4, got %q", initial)
+	}
+	if newSession(t).ID() == initial {
+		t.Fatal("two sessions share an ID")
+	}
+	if _, err := s.Handle(hello(t, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if s.ID() != initial {
+		t.Fatal("handshake changed session ID")
+	}
+	s.Close()
+	if s.ID() != initial {
+		t.Fatal("closing changed session ID")
+	}
+}
 
 func hello(t *testing.T, versions ...int) protocol.Envelope {
 	t.Helper()
@@ -18,7 +51,7 @@ func hello(t *testing.T, versions ...int) protocol.Envelope {
 }
 
 func TestHandshake(t *testing.T) {
-	var s session.Session
+	s := newSession(t)
 	if s.State() != session.StateConnected || s.Version() != 0 {
 		t.Fatal("unexpected initial session")
 	}
@@ -33,7 +66,7 @@ func TestHandshake(t *testing.T) {
 }
 
 func TestUnsupportedVersionEndsSession(t *testing.T) {
-	var s session.Session
+	s := newSession(t)
 	reply, err := s.Handle(hello(t, 2))
 	if err != nil || reply.Type != protocol.TypeUnsupportedVersion || reply.RequestID != "007" || s.State() != session.StateClosed || s.Version() != 0 {
 		t.Fatalf("incompatible version: %+v, %+v, %v", s, reply, err)
@@ -44,7 +77,7 @@ func TestUnsupportedVersionEndsSession(t *testing.T) {
 }
 
 func TestRejectedCommandsAllowRetry(t *testing.T) {
-	var s session.Session
+	s := newSession(t)
 	send := protocol.Envelope{Kind: protocol.KindCommand, Type: protocol.TypeSendMessage, RequestID: "1", Payload: []byte("{}")}
 	if _, err := s.Handle(send); !errors.Is(err, session.ErrUnexpectedCommand) {
 		t.Fatalf("early send: %v", err)
@@ -61,7 +94,7 @@ func TestRejectedCommandsAllowRetry(t *testing.T) {
 }
 
 func TestClose(t *testing.T) {
-	var s session.Session
+	s := newSession(t)
 	s.Close()
 	s.Close()
 	if _, err := s.Handle(hello(t, 1)); !errors.Is(err, session.ErrSessionClosed) {
