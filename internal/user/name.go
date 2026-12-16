@@ -1,4 +1,4 @@
-package client
+package user
 
 import (
 	"errors"
@@ -9,7 +9,7 @@ import (
 
 const maxNameRunes = 32
 
-// Name is a client's display name. Use ParseName for user input.
+// Name is a user's display name. Use ParseName for user input.
 type Name string
 
 // ParseName trims surrounding whitespace and validates the remaining name.

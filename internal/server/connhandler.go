@@ -5,6 +5,7 @@ import (
 	"andrewka/chat/internal/client"
 	"andrewka/chat/internal/framing"
 	"andrewka/chat/internal/message"
+	"andrewka/chat/internal/user"
 	"context"
 	"crypto/tls"
 	"io"
@@ -107,7 +108,7 @@ func (h *connHandler) handshake(ctx context.Context) error {
 	return conn.HandshakeContext(ctx)
 }
 
-func (h *connHandler) readClientName() (client.Name, error) {
+func (h *connHandler) readClientName() (user.Name, error) {
 	if err := h.conn.SetReadDeadline(time.Now().Add(h.cfg.Timeouts.Name)); err != nil {
 		return "", err
 	}
@@ -122,7 +123,7 @@ func (h *connHandler) readClientName() (client.Name, error) {
 			return "", err
 		}
 
-		name, err := client.ParseName(string(data))
+		name, err := user.ParseName(string(data))
 		if err == nil {
 			return name, nil
 		}
