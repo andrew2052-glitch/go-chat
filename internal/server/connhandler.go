@@ -1,10 +1,11 @@
 package server
 
 import (
-	"andrewka/chat/internal/broadcaster"
 	"andrewka/chat/internal/client"
 	"andrewka/chat/internal/framing"
 	"andrewka/chat/internal/message"
+	"andrewka/chat/internal/room"
+	"andrewka/chat/internal/session"
 	"andrewka/chat/internal/user"
 	"context"
 	"crypto/tls"
@@ -15,15 +16,15 @@ import (
 
 type connHandler struct {
 	conn   net.Conn
-	bc     *broadcaster.Broadcaster
+	chat   *room.Room
 	framer Framer
 	cfg    ConnectionConfig
 }
 
-func newConnHandler(conn net.Conn, bc *broadcaster.Broadcaster, cfg ConnectionConfig) *connHandler {
+func newConnHandler(conn net.Conn, chat *room.Room, cfg ConnectionConfig) *connHandler {
 	return &connHandler{
 		conn:   conn,
-		bc:     bc,
+		chat:   chat,
 		framer: framing.NewLineFramer(conn, cfg.MaxLineBytes),
 		cfg:    cfg,
 	}
@@ -45,6 +46,12 @@ func (h *connHandler) serve(parent context.Context) error {
 		return err
 	}
 
+	s, err := session.New()
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+
 	name, err := h.readClientName()
 	if err != nil {
 		return err
@@ -54,7 +61,7 @@ func (h *connHandler) serve(parent context.Context) error {
 	if err := h.writeMessage(message.Msg{From: "Server", Content: "Вы " + c.Fullname()}); err != nil {
 		return err
 	}
-	messages := h.bc.Register(c)
+	messages := h.chat.Join(s.ID(), c)
 
 	done := make(chan struct{})
 	go func() {
@@ -66,7 +73,7 @@ func (h *connHandler) serve(parent context.Context) error {
 
 	defer func() {
 		cancel()
-		h.bc.Unregister(c)
+		h.chat.Leave(s.ID())
 		<-done
 	}()
 
@@ -87,7 +94,7 @@ func (h *connHandler) readMessages(ctx context.Context, c *client.Client) error 
 			return err
 		}
 
-		h.bc.Broadcast(message.Msg{
+		h.chat.Send(message.Msg{
 			From:    c.Fullname(),
 			Content: string(data),
 		})

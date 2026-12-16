@@ -1,4 +1,4 @@
-package broadcaster
+package room
 
 import (
 	"andrewka/chat/internal/message"

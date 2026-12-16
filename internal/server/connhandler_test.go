@@ -1,9 +1,9 @@
 package server
 
 import (
-	"andrewka/chat/internal/broadcaster"
 	"andrewka/chat/internal/client"
 	"andrewka/chat/internal/message"
+	"andrewka/chat/internal/room"
 	"bufio"
 	"bytes"
 	"context"
@@ -26,14 +26,14 @@ func TestPipelinedInput(t *testing.T) {
 	a, b := net.Pipe()
 	defer b.Close()
 	b.SetDeadline(time.Now().Add(3 * time.Second))
-	bc := broadcaster.New()
+	chat := room.New()
 	stop := make(chan struct{})
-	go bc.Serve(stop)
+	go chat.Serve(stop)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		defer close(stop)
-		srv.handleConn(context.Background(), a, bc)
+		srv.handleConn(context.Background(), a, chat)
 	}()
 	input := bufio.NewReader(b)
 	read := func() string {
@@ -118,12 +118,12 @@ func TestDisconnectBeforeName(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	bc := broadcaster.New()
+	chat := room.New()
 	stop := make(chan struct{})
 	defer close(stop)
-	go bc.Serve(stop)
+	go chat.Serve(stop)
 	observer := client.New("observer", "Bob", func() {})
-	messages := bc.Register(observer)
+	messages := chat.Join("observer", observer)
 	<-messages // Initial online count.
 	if msg := <-messages; msg.Content != observer.Fullname()+" подключился" {
 		t.Fatalf("unexpected join announcement: %v", msg)
@@ -131,7 +131,7 @@ func TestDisconnectBeforeName(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- newConnHandler(server, bc, DefaultConfig().Connection).serve(ctx)
+		done <- newConnHandler(server, chat, DefaultConfig().Connection).serve(ctx)
 	}()
 
 	if _, err := bufio.NewReader(peer).ReadString('\n'); err != nil {
@@ -151,7 +151,7 @@ func TestDisconnectBeforeName(t *testing.T) {
 		t.Fatal("handler did not exit")
 	}
 
-	bc.Unregister(observer)
+	chat.Leave("observer")
 	for msg := range messages {
 		t.Fatalf("unexpected announcement: %v", msg)
 	}
@@ -287,7 +287,7 @@ func TestConnectionLogs(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				srv.handleConn(context.Background(), conn, broadcaster.New())
+				srv.handleConn(context.Background(), conn, room.New())
 			}()
 			if _, err := bufio.NewReader(peer).ReadString('\n'); err != nil {
 				t.Fatal(err)

@@ -1,7 +1,7 @@
 package server
 
 import (
-	"andrewka/chat/internal/broadcaster"
+	"andrewka/chat/internal/room"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -44,10 +44,10 @@ func (s *Server) Run(ctx context.Context) error {
 func (s *Server) serve(parent context.Context, listener net.Listener) error {
 	ctx, cancel := context.WithCancel(parent)
 	closeListener := context.AfterFunc(ctx, func() { listener.Close() })
-	b := broadcaster.New()
+	chat := room.New()
 	stop := make(chan struct{})
 	done := make(chan struct{})
-	go func() { defer close(done); b.Serve(stop) }()
+	go func() { defer close(done); chat.Serve(stop) }()
 	var handlers sync.WaitGroup
 	defer func() {
 		closeListener()
@@ -72,7 +72,7 @@ func (s *Server) serve(parent context.Context, listener net.Listener) error {
 			go func() {
 				defer handlers.Done()
 				defer func() { <-slots }()
-				s.handleConn(ctx, conn, b)
+				s.handleConn(ctx, conn, chat)
 			}()
 		default:
 			conn.Close()
@@ -80,12 +80,12 @@ func (s *Server) serve(parent context.Context, listener net.Listener) error {
 	}
 }
 
-func (s *Server) handleConn(ctx context.Context, conn net.Conn, bc *broadcaster.Broadcaster) {
+func (s *Server) handleConn(ctx context.Context, conn net.Conn, chat *room.Room) {
 	logger := s.logger.With("address", conn.RemoteAddr().String())
 	logger.Debug("Клиент подключился")
 	defer logger.Debug("Клиент отключился")
 
-	h := newConnHandler(conn, bc, s.cfg.Connection)
+	h := newConnHandler(conn, chat, s.cfg.Connection)
 	if err := h.serve(ctx); err != nil && ctx.Err() == nil && err != io.EOF {
 		logger.Warn("Ошибка соединения", "error", err)
 	}
