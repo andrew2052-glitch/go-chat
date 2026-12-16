@@ -1,7 +1,6 @@
 package room
 
 import (
-	"andrewka/chat/internal/client"
 	"andrewka/chat/internal/message"
 	"strconv"
 	"testing"
@@ -15,8 +14,8 @@ func TestSlowClientAndHistory(t *testing.T) {
 	go r.Serve(stop)
 	timeout := time.After(3 * time.Second)
 	disconnected := make(chan struct{})
-	slow := client.New("slow", "slow", func() { close(disconnected) })
-	fast := client.New("fast", "fast", func() {})
+	slow := Member{SessionID: "slow", DisplayName: "slow@slow"}
+	fast := Member{SessionID: "fast", DisplayName: "fast@fast"}
 	checkProgress := func(operation string, run func()) {
 		t.Helper()
 		done := make(chan struct{})
@@ -30,9 +29,9 @@ func TestSlowClientAndHistory(t *testing.T) {
 			t.Fatalf("%s blocked", operation)
 		}
 	}
-	join := func(c *client.Client) <-chan message.Msg {
+	join := func(member Member, disconnect func()) <-chan message.Msg {
 		var messages <-chan message.Msg
-		checkProgress("registration", func() { messages = r.Join(c.Fullname(), c) })
+		checkProgress("registration", func() { messages = r.Join(member, disconnect) })
 		return messages
 	}
 	read := func(messages <-chan message.Msg) string {
@@ -48,8 +47,8 @@ func TestSlowClientAndHistory(t *testing.T) {
 			return ""
 		}
 	}
-	slowMessages := join(slow)
-	fastMessages := join(fast)
+	slowMessages := join(slow, func() { close(disconnected) })
+	fastMessages := join(fast, func() {})
 	expect := func(messages <-chan message.Msg, want string) {
 		t.Helper()
 		if got := read(messages); got != want {
@@ -83,10 +82,10 @@ func TestSlowClientAndHistory(t *testing.T) {
 	case <-timeout:
 		t.Fatal("queue still open after eviction")
 	}
-	r.Leave(slow.Fullname())
+	r.Leave(slow.SessionID)
 	expect(fastMessages, "slow@slow отключился")
-	late := client.New("late", "late", func() {})
-	lateMessages := join(late)
+	late := Member{SessionID: "late", DisplayName: "late@late"}
+	lateMessages := join(late, func() {})
 	expect(fastMessages, "late@late подключился")
 	expect(lateMessages, "В сети 2 пользователей")
 	// The last two entries are the departure and the new client's arrival.
@@ -97,7 +96,7 @@ func TestSlowClientAndHistory(t *testing.T) {
 	}
 	expect(lateMessages, "slow@slow отключился")
 	expect(lateMessages, "late@late подключился")
-	r.Leave(late.Fullname())
+	r.Leave(late.SessionID)
 	expect(fastMessages, "late@late отключился")
 	if _, ok := <-lateMessages; ok {
 		t.Fatal("departing client received another message")
@@ -110,18 +109,18 @@ func TestFanout(t *testing.T) {
 	defer close(stop)
 	go r.Serve(stop)
 	const count = 128
-	clients := make([]*client.Client, count)
+	clients := make([]Member, count)
 	queues := make([]<-chan message.Msg, count)
 	for i := range clients {
-		c := client.New(client.Addr(strconv.Itoa(i)), "test", func() {})
+		c := Member{SessionID: strconv.Itoa(i), DisplayName: "test@" + strconv.Itoa(i)}
 		clients[i] = c
-		queues[i] = r.Join(c.Fullname(), c)
+		queues[i] = r.Join(c, func() {})
 		<-queues[i] // Online count.
 	}
 	// Drain the join history and subsequent arrivals before the first batch.
 	for i, messages := range queues {
 		for _, joined := range clients[max(0, i+1-message.HistorySize):] {
-			if msg := <-messages; msg.Content != joined.Fullname()+" подключился" {
+			if msg := <-messages; msg.Content != joined.DisplayName+" подключился" {
 				t.Fatalf("unexpected join announcement: %v", msg)
 			}
 		}
@@ -134,7 +133,7 @@ func TestFanout(t *testing.T) {
 			for i := 0; i < 100; i++ {
 				m, ok := <-messages
 				if !ok || m.Content != strconv.Itoa(batch*100+i) {
-					t.Fatalf("client %s missed message %d", clients[index].Fullname(), batch*100+i)
+					t.Fatalf("client %s missed message %d", clients[index].DisplayName, batch*100+i)
 				}
 			}
 		}
@@ -147,12 +146,12 @@ func TestDuplicateRegistrationKeepsOriginalQueue(t *testing.T) {
 	defer close(stop)
 	go r.Serve(stop)
 
-	c := client.New("local", "Alice", func() {})
-	original := r.Join(c.Fullname(), c)
+	c := Member{SessionID: "session", DisplayName: "Alice@local"}
+	original := r.Join(c, func() {})
 	<-original // Online count.
 	<-original // Join announcement.
 
-	duplicate := r.Join(c.Fullname(), client.New("other", "Bob", func() {}))
+	duplicate := r.Join(Member{SessionID: c.SessionID, DisplayName: "Bob@other"}, func() {})
 	if _, ok := <-duplicate; ok {
 		t.Fatal("duplicate registration received a message")
 	}
@@ -161,7 +160,7 @@ func TestDuplicateRegistrationKeepsOriginalQueue(t *testing.T) {
 	if got := <-original; got != want {
 		t.Fatalf("original queue received %v, want %v", got, want)
 	}
-	r.Leave(c.Fullname())
+	r.Leave(c.SessionID)
 	if _, ok := <-original; ok {
 		t.Fatal("original queue still open")
 	}
@@ -173,10 +172,10 @@ func TestIndependentRooms(t *testing.T) {
 	defer close(stop)
 	go a.Serve(stop)
 	go b.Serve(stop)
-	c := client.New("local", "Alice", func() {})
-	first := a.Join("session", c)
+	c := Member{SessionID: "session", DisplayName: "Alice@local"}
+	first := a.Join(c, func() {})
 	a.Send(message.Msg{Content: "only in A"})
-	second := b.Join("session", c)
+	second := b.Join(c, func() {})
 	b.Send(message.Msg{Content: "only in B"})
 	a.Leave("session")
 	b.Leave("session")

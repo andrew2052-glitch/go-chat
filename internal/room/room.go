@@ -5,14 +5,19 @@ import (
 	"fmt"
 
 	"andrewka/chat/internal/broadcaster"
-	"andrewka/chat/internal/client"
 	"andrewka/chat/internal/message"
 )
 
+// Member identifies a session and its display name in the room.
+type Member struct {
+	SessionID   string
+	DisplayName string
+}
+
 type joinRequest struct {
-	id     string
-	client *client.Client
-	queue  chan message.Msg
+	member     Member
+	disconnect func()
+	queue      chan message.Msg
 }
 
 type Room struct {
@@ -29,11 +34,13 @@ func New() *Room {
 	}
 }
 
+// Join forwards disconnect to the broadcaster for slow-reader eviction.
+// The callback must be non-nil and non-blocking.
 // Join returns a closed channel for a duplicate session ID.
-func (r *Room) Join(id string, c *client.Client) <-chan message.Msg {
+func (r *Room) Join(member Member, disconnect func()) <-chan message.Msg {
 	// Reserve space for the count, history and live traffic.
 	queue := make(chan message.Msg, 2*message.HistorySize+1)
-	r.entering <- joinRequest{id, c, queue}
+	r.entering <- joinRequest{member: member, disconnect: disconnect, queue: queue}
 	return queue
 }
 
@@ -58,18 +65,19 @@ func (r *Room) Serve(stop <-chan struct{}) {
 		case msg := <-r.messages:
 			publish(msg)
 		case req := <-r.entering:
-			if _, exists := members[req.id]; exists {
+			id := req.member.SessionID
+			if _, exists := members[id]; exists {
 				close(req.queue)
 				continue
 			}
-			name := req.client.Fullname()
-			members[req.id] = name
+			name := req.member.DisplayName
+			members[id] = name
 			// The new member receives its own announcement once, through history.
 			publish(message.Msg{From: "Server", Content: name + " подключился"})
-			delivery.Register(req.id, req.queue, req.client.Disconnect)
-			delivery.Send(req.id, message.Msg{From: "Server", Content: fmt.Sprintf("В сети %d пользователей", delivery.Count())})
+			delivery.Register(id, req.queue, req.disconnect)
+			delivery.Send(id, message.Msg{From: "Server", Content: fmt.Sprintf("В сети %d пользователей", delivery.Count())})
 			for msg := range recent.all() {
-				delivery.Send(req.id, msg)
+				delivery.Send(id, msg)
 			}
 		case id := <-r.leaving:
 			if name, ok := members[id]; ok {

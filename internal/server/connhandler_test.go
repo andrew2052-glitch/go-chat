@@ -1,7 +1,6 @@
 package server
 
 import (
-	"andrewka/chat/internal/client"
 	"andrewka/chat/internal/message"
 	"andrewka/chat/internal/room"
 	"bufio"
@@ -122,10 +121,10 @@ func TestDisconnectBeforeName(t *testing.T) {
 	stop := make(chan struct{})
 	defer close(stop)
 	go chat.Serve(stop)
-	observer := client.New("observer", "Bob", func() {})
-	messages := chat.Join("observer", observer)
+	observer := room.Member{SessionID: "observer", DisplayName: "Bob@observer"}
+	messages := chat.Join(observer, func() {})
 	<-messages // Initial online count.
-	if msg := <-messages; msg.Content != observer.Fullname()+" подключился" {
+	if msg := <-messages; msg.Content != observer.DisplayName+" подключился" {
 		t.Fatalf("unexpected join announcement: %v", msg)
 	}
 
@@ -151,7 +150,7 @@ func TestDisconnectBeforeName(t *testing.T) {
 		t.Fatal("handler did not exit")
 	}
 
-	chat.Leave("observer")
+	chat.Leave(observer.SessionID)
 	for msg := range messages {
 		t.Fatalf("unexpected announcement: %v", msg)
 	}
@@ -187,7 +186,7 @@ func TestConnectionTimeouts(t *testing.T) {
 					_, err := h.readClientName()
 					done <- err
 				case "idle":
-					done <- h.readMessages(context.Background(), nil)
+					done <- h.readMessages(context.Background(), "Alice@local")
 				case "write":
 					done <- h.writeMessage(message.Msg{})
 				}

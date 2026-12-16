@@ -1,7 +1,6 @@
 package server
 
 import (
-	"andrewka/chat/internal/client"
 	"andrewka/chat/internal/framing"
 	"andrewka/chat/internal/message"
 	"andrewka/chat/internal/room"
@@ -57,11 +56,14 @@ func (h *connHandler) serve(parent context.Context) error {
 		return err
 	}
 
-	c := client.New(client.Addr(h.conn.RemoteAddr().String()), name, cancel)
-	if err := h.writeMessage(message.Msg{From: "Server", Content: "Вы " + c.Fullname()}); err != nil {
+	member := room.Member{
+		SessionID:   s.ID(),
+		DisplayName: string(name) + "@" + h.conn.RemoteAddr().String(),
+	}
+	if err := h.writeMessage(message.Msg{From: "Server", Content: "Вы " + member.DisplayName}); err != nil {
 		return err
 	}
-	messages := h.chat.Join(s.ID(), c)
+	messages := h.chat.Join(member, cancel)
 
 	done := make(chan struct{})
 	go func() {
@@ -77,10 +79,10 @@ func (h *connHandler) serve(parent context.Context) error {
 		<-done
 	}()
 
-	return h.readMessages(ctx, c)
+	return h.readMessages(ctx, member.DisplayName)
 }
 
-func (h *connHandler) readMessages(ctx context.Context, c *client.Client) error {
+func (h *connHandler) readMessages(ctx context.Context, sender string) error {
 	for ctx.Err() == nil {
 		if err := h.conn.SetReadDeadline(time.Now().Add(h.cfg.Timeouts.Idle)); err != nil {
 			return err
@@ -95,7 +97,7 @@ func (h *connHandler) readMessages(ctx context.Context, c *client.Client) error 
 		}
 
 		h.chat.Send(message.Msg{
-			From:    c.Fullname(),
+			From:    sender,
 			Content: string(data),
 		})
 	}
