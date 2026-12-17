@@ -15,7 +15,7 @@ func TestGenerators(t *testing.T) {
 		t.Fatal(err)
 	}
 	u, err := uuid.Parse(session)
-	if err != nil || u.Version() != 4 || u.Variant() != uuid.RFC4122 || IsPersistent(session) {
+	if err != nil || u.Version() != 4 || u.Variant() != uuid.RFC4122 || IsPersistent(session) || !IsSession(session) || IsSession(persistent) {
 		t.Fatalf("invalid session ID %q: %v", session, err)
 	}
 }

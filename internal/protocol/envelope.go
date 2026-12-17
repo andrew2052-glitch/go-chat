@@ -23,6 +23,8 @@ type Type string
 const (
 	TypeHello              Type = "hello"
 	TypeWelcome            Type = "welcome"
+	TypeLogin              Type = "login"
+	TypeLoginSuccess       Type = "login_success"
 	TypeUnsupportedVersion Type = "unsupported_version"
 	TypeSendMessage        Type = "send_message"
 	TypeMessageSent        Type = "message_sent"

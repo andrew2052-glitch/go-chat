@@ -28,16 +28,21 @@ const CodeInvalidTime ValidationCode = "invalid_time"
 // CodeInvalidVersion indicates a non-positive protocol version.
 const CodeInvalidVersion ValidationCode = "invalid_version"
 
+// CodeInvalidName indicates a nonblank name rejected by user.ParseName.
+const CodeInvalidName ValidationCode = "invalid_name"
+
 func (c ValidationCode) message() string {
 	switch c {
 	case CodeInvalidVersion:
 		return "Версия протокола должна быть положительным целым числом"
+	case CodeInvalidName:
+		return "Укажите имя до 32 символов без управляющих символов"
 	case CodeRequired:
 		return "Заполните обязательное поле"
 	case CodeInvalidTime:
 		return "Укажите время в UTC"
 	case CodeInvalidID:
-		return "Ожидается UUID v7 в нижнем регистре с дефисами"
+		return "Ожидается UUID нужной версии в нижнем регистре с дефисами"
 	default:
 		return ""
 	}

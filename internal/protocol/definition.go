@@ -13,6 +13,8 @@ type Definition[T Payload] struct {
 var (
 	Hello              = Definition[HelloPayload]{typ: TypeHello}
 	Welcome            = Definition[WelcomePayload]{typ: TypeWelcome}
+	Login              = Definition[LoginPayload]{typ: TypeLogin}
+	LoginSuccess       = Definition[LoginSuccessPayload]{typ: TypeLoginSuccess}
 	UnsupportedVersion = Definition[UnsupportedVersionPayload]{typ: TypeUnsupportedVersion}
 	SendMessage        = Definition[SendMessagePayload]{typ: TypeSendMessage}
 	MessageSent        = Definition[MessageSentPayload]{typ: TypeMessageSent}
@@ -25,9 +27,9 @@ var (
 
 func (t Type) kind() Kind {
 	switch t {
-	case TypeHello, TypeSendMessage:
+	case TypeHello, TypeLogin, TypeSendMessage:
 		return KindCommand
-	case TypeWelcome, TypeMessageSent:
+	case TypeWelcome, TypeLoginSuccess, TypeMessageSent:
 		return KindResponse
 	case TypeMessageCreated:
 		return KindEvent

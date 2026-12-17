@@ -23,6 +23,13 @@ func NewSession() (string, error) {
 
 // IsPersistent accepts only canonical lowercase UUIDv7 strings.
 func IsPersistent(value string) bool {
+	return isCanonical(value, 7)
+}
+
+// IsSession accepts only canonical lowercase UUIDv4 strings.
+func IsSession(value string) bool { return isCanonical(value, 4) }
+
+func isCanonical(value string, version uuid.Version) bool {
 	u, err := uuid.Parse(value)
-	return err == nil && u.Version() == 7 && u.Variant() == uuid.RFC4122 && u.String() == value
+	return err == nil && u.Version() == version && u.Variant() == uuid.RFC4122 && u.String() == value
 }
