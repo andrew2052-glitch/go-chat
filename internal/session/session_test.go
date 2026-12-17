@@ -101,3 +101,54 @@ func TestClose(t *testing.T) {
 		t.Fatalf("closed session: %v", err)
 	}
 }
+
+func TestGuestLogin(t *testing.T) {
+	s := newSession(t)
+	cmd, err := protocol.Login.New("002", protocol.LoginPayload{Name: "  Анна  "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Handle(cmd); !errors.Is(err, session.ErrUnexpectedCommand) || s.State() != session.StateConnected {
+		t.Fatalf("login before hello: %v", err)
+	}
+	if _, err := s.Handle(hello(t, 1)); err != nil {
+		t.Fatal(err)
+	}
+	invalid := cmd
+	invalid.Payload = []byte(`{"name":"A\tB"}`)
+	_, err = s.Handle(invalid)
+	var failure *protocol.ValidationError
+	if !errors.As(err, &failure) || failure.Code != protocol.CodeInvalidName || s.State() != session.StateNegotiated {
+		t.Fatalf("invalid login: %v", err)
+	}
+	if _, ok := s.User(); ok {
+		t.Fatal("invalid login assigned a user")
+	}
+
+	reply, err := s.Handle(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := protocol.LoginSuccess.Decode(reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest, ok := s.User()
+	if !ok || s.State() != session.StateLoggedIn || reply.RequestID != "002" || body.SessionID != s.ID() || body.UserID != guest.ID || body.Name != "Анна" || guest.Name != "Анна" {
+		t.Fatalf("unexpected login: %+v, %+v", guest, reply)
+	}
+	other, err := protocol.Login.New("003", protocol.LoginPayload{Name: "Bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Handle(other); !errors.Is(err, session.ErrUnexpectedCommand) {
+		t.Fatalf("second login: %v", err)
+	}
+	if current, ok := s.User(); !ok || current != guest {
+		t.Fatal("second login replaced the guest")
+	}
+	s.Close()
+	if _, ok := s.User(); ok {
+		t.Fatal("closed session still logged in")
+	}
+}

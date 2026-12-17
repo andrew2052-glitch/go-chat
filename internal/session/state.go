@@ -6,6 +6,6 @@ type State uint8
 const (
 	StateConnected State = iota
 	StateNegotiated
-	StateAuthenticated
+	StateLoggedIn
 	StateClosed
 )
