@@ -8,16 +8,20 @@ import (
 	"andrewka/chat/internal/user"
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
 	"net"
 	"time"
 )
+
+var errOutboxFull = errors.New("outgoing queue full or closed")
 
 type connHandler struct {
 	conn   net.Conn
 	chat   *room.Room
 	framer Framer
 	cfg    ConnectionConfig
+	out    *outbox
 }
 
 func newConnHandler(conn net.Conn, chat *room.Room, cfg ConnectionConfig) *connHandler {
@@ -26,6 +30,7 @@ func newConnHandler(conn net.Conn, chat *room.Room, cfg ConnectionConfig) *connH
 		chat:   chat,
 		framer: framing.NewLineFramer(conn, cfg.MaxLineBytes),
 		cfg:    cfg,
+		out:    newOutbox(outboxCapacity),
 	}
 }
 
@@ -51,6 +56,18 @@ func (h *connHandler) serve(parent context.Context) error {
 	}
 	defer s.Close()
 
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := h.out.writeLoop(ctx, h.writeMessage); err != nil {
+			cancel()
+		}
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
 	name, err := h.readClientName()
 	if err != nil {
 		return err
@@ -60,24 +77,13 @@ func (h *connHandler) serve(parent context.Context) error {
 		SessionID:   s.ID(),
 		DisplayName: string(name) + "@" + h.conn.RemoteAddr().String(),
 	}
-	if err := h.writeMessage(message.Msg{From: "Server", Content: "Вы " + member.DisplayName}); err != nil {
-		return err
+	if !h.out.TrySend(message.Msg{From: "Server", Content: "Вы " + member.DisplayName}) {
+		return errOutboxFull
 	}
-	messages := h.chat.Join(member, cancel)
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		if err := h.writeMessages(ctx, messages); err != nil {
-			cancel()
-		}
-	}()
-
-	defer func() {
-		cancel()
-		h.chat.Leave(s.ID())
-		<-done
-	}()
+	if !h.chat.Join(member, h.out.TrySend, cancel) {
+		return errors.New("session already joined")
+	}
+	defer h.chat.Leave(s.ID())
 
 	return h.readMessages(ctx, member.DisplayName)
 }
@@ -124,8 +130,8 @@ func (h *connHandler) readClientName() (user.Name, error) {
 
 	prompt := "Введите свое имя"
 	for {
-		if err := h.writeMessage(message.Msg{From: "Server", Content: prompt}); err != nil {
-			return "", err
+		if !h.out.TrySend(message.Msg{From: "Server", Content: prompt}) {
+			return "", errOutboxFull
 		}
 		data, err := h.framer.ReadFrame()
 		if err != nil {
@@ -138,20 +144,6 @@ func (h *connHandler) readClientName() (user.Name, error) {
 		}
 		prompt = "Некорректное имя"
 	}
-}
-
-func (h *connHandler) writeMessages(ctx context.Context, messages <-chan message.Msg) error {
-	for msg := range messages {
-		if ctx.Err() != nil {
-			return nil
-		}
-
-		if err := h.writeMessage(msg); err != nil {
-			return err
-		}
-	}
-
-	return nil
 }
 
 func (h *connHandler) writeMessage(m message.Msg) error {

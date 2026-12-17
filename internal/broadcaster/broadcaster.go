@@ -4,7 +4,7 @@ package broadcaster
 import "andrewka/chat/internal/message"
 
 type subscriber struct {
-	messages   chan<- message.Msg
+	trySend    func(message.Msg) bool
 	disconnect func()
 }
 
@@ -19,20 +19,16 @@ func New() *Broadcaster {
 
 func (b *Broadcaster) Count() int { return len(b.subscribers) }
 
-// Register takes ownership of the queue. A duplicate ID closes only the new queue.
-func (b *Broadcaster) Register(id string, messages chan<- message.Msg, disconnect func()) {
+// Register borrows a non-blocking sender. Only its owner closes the queue.
+func (b *Broadcaster) Register(id string, trySend func(message.Msg) bool, disconnect func()) {
 	if _, exists := b.subscribers[id]; exists {
-		close(messages)
 		return
 	}
-	b.subscribers[id] = subscriber{messages, disconnect}
+	b.subscribers[id] = subscriber{trySend, disconnect}
 }
 
 func (b *Broadcaster) Unregister(id string) {
-	if sub, ok := b.subscribers[id]; ok {
-		delete(b.subscribers, id)
-		close(sub.messages)
-	}
+	delete(b.subscribers, id)
 }
 
 // Send evicts a slow reader instead of blocking the other sessions.
@@ -41,9 +37,7 @@ func (b *Broadcaster) Send(id string, msg message.Msg) {
 	if !ok {
 		return
 	}
-	select {
-	case sub.messages <- msg:
-	default:
+	if !sub.trySend(msg) {
 		b.Unregister(id)
 		sub.disconnect()
 	}

@@ -17,7 +17,8 @@ type Member struct {
 type joinRequest struct {
 	member     Member
 	disconnect func()
-	queue      chan message.Msg
+	trySend    func(message.Msg) bool
+	accepted   chan bool
 }
 
 type Room struct {
@@ -34,14 +35,12 @@ func New() *Room {
 	}
 }
 
-// Join forwards disconnect to the broadcaster for slow-reader eviction.
-// The callback must be non-nil and non-blocking.
-// Join returns a closed channel for a duplicate session ID.
-func (r *Room) Join(member Member, disconnect func()) <-chan message.Msg {
-	// Reserve space for the count, history and live traffic.
-	queue := make(chan message.Msg, 2*message.HistorySize+1)
-	r.entering <- joinRequest{member: member, disconnect: disconnect, queue: queue}
-	return queue
+// Join returns false for a duplicate session. Both callbacks must be non-blocking.
+// The connection retains ownership of its outgoing queue.
+func (r *Room) Join(member Member, trySend func(message.Msg) bool, disconnect func()) bool {
+	accepted := make(chan bool, 1)
+	r.entering <- joinRequest{member: member, trySend: trySend, disconnect: disconnect, accepted: accepted}
+	return <-accepted
 }
 
 func (r *Room) Leave(id string)      { r.leaving <- id }
@@ -67,18 +66,19 @@ func (r *Room) Serve(stop <-chan struct{}) {
 		case req := <-r.entering:
 			id := req.member.SessionID
 			if _, exists := members[id]; exists {
-				close(req.queue)
+				req.accepted <- false
 				continue
 			}
 			name := req.member.DisplayName
 			members[id] = name
 			// The new member receives its own announcement once, through history.
 			publish(message.Msg{From: "Server", Content: name + " подключился"})
-			delivery.Register(id, req.queue, req.disconnect)
+			delivery.Register(id, req.trySend, req.disconnect)
 			delivery.Send(id, message.Msg{From: "Server", Content: fmt.Sprintf("В сети %d пользователей", delivery.Count())})
 			for msg := range recent.all() {
 				delivery.Send(id, msg)
 			}
+			req.accepted <- true
 		case id := <-r.leaving:
 			if name, ok := members[id]; ok {
 				delete(members, id)

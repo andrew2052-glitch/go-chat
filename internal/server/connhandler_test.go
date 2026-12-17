@@ -122,7 +122,9 @@ func TestDisconnectBeforeName(t *testing.T) {
 	defer close(stop)
 	go chat.Serve(stop)
 	observer := room.Member{SessionID: "observer", DisplayName: "Bob@observer"}
-	messages := chat.Join(observer, func() {})
+	out := newOutbox(outboxCapacity)
+	chat.Join(observer, out.TrySend, func() {})
+	messages := out.queue
 	<-messages // Initial online count.
 	if msg := <-messages; msg.Content != observer.DisplayName+" подключился" {
 		t.Fatalf("unexpected join announcement: %v", msg)
@@ -151,8 +153,10 @@ func TestDisconnectBeforeName(t *testing.T) {
 	}
 
 	chat.Leave(observer.SessionID)
-	for msg := range messages {
+	select {
+	case msg := <-messages:
 		t.Fatalf("unexpected announcement: %v", msg)
+	default:
 	}
 }
 
@@ -183,8 +187,7 @@ func TestConnectionTimeouts(t *testing.T) {
 				case "handshake":
 					done <- h.handshake(context.Background())
 				case "name":
-					_, err := h.readClientName()
-					done <- err
+					done <- h.serve(context.Background())
 				case "idle":
 					done <- h.readMessages(context.Background(), "Alice@local")
 				case "write":
