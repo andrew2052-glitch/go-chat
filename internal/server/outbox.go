@@ -3,27 +3,23 @@ package server
 import (
 	"context"
 	"sync"
-
-	"andrewka/chat/internal/message"
 )
-
-// Allow a full history, live traffic, the greeting and the online count.
-const outboxCapacity = 2*message.HistorySize + 2
 
 // One connection owns the queue. Multiple producers may enqueue messages,
 // but only the writer calls write.
 type outbox struct {
 	mu     sync.Mutex
 	closed bool
-	queue  chan message.Msg
+	queue  chan []byte
 }
 
 func newOutbox(capacity int) *outbox {
-	return &outbox{queue: make(chan message.Msg, capacity)}
+	return &outbox{queue: make(chan []byte, capacity)}
 }
 
 // TrySend never waits for space. A full or closed queue rejects the message.
-func (o *outbox) TrySend(msg message.Msg) bool {
+// The queue shares the backing array. Producers and writers must treat it as read-only.
+func (o *outbox) TrySend(msg []byte) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.closed {
@@ -48,7 +44,7 @@ func (o *outbox) close() {
 }
 
 // Canceling ctx aborts the drain. The connection owner interrupts pending I/O.
-func (o *outbox) writeLoop(ctx context.Context, write func(message.Msg) error) error {
+func (o *outbox) writeLoop(ctx context.Context, write func([]byte) error) error {
 	defer o.close()
 	for {
 		select {

@@ -14,6 +14,9 @@ import (
 	"time"
 )
 
+// Allow a full history, live traffic, the greeting and the online count.
+const outboxCapacity = 2*message.HistorySize + 2
+
 var errOutboxFull = errors.New("outgoing queue full or closed")
 
 type connHandler struct {
@@ -36,14 +39,14 @@ func newConnHandler(conn net.Conn, chat *room.Room, cfg ConnectionConfig) *connH
 
 func (h *connHandler) serve(parent context.Context) error {
 	ctx, cancel := context.WithCancel(parent)
-	closed := make(chan struct{})
+	connClosed := make(chan struct{})
 	context.AfterFunc(ctx, func() {
 		h.conn.Close()
-		close(closed)
+		close(connClosed)
 	})
 	defer func() {
 		cancel()
-		<-closed
+		<-connClosed
 	}()
 
 	if err := h.handshake(ctx); err != nil {
@@ -56,16 +59,16 @@ func (h *connHandler) serve(parent context.Context) error {
 	}
 	defer s.Close()
 
-	done := make(chan struct{})
+	writerDone := make(chan struct{})
 	go func() {
-		defer close(done)
-		if err := h.out.writeLoop(ctx, h.writeMessage); err != nil {
+		defer close(writerDone)
+		if err := h.out.writeLoop(ctx, h.writeFrame); err != nil {
 			cancel()
 		}
 	}()
 	defer func() {
 		cancel()
-		<-done
+		<-writerDone
 	}()
 
 	name, err := h.readClientName()
@@ -77,10 +80,10 @@ func (h *connHandler) serve(parent context.Context) error {
 		SessionID:   s.ID(),
 		DisplayName: string(name) + "@" + h.conn.RemoteAddr().String(),
 	}
-	if !h.out.TrySend(message.Msg{From: "Server", Content: "Вы " + member.DisplayName}) {
-		return errOutboxFull
+	if err := h.enqueueMessage(message.Msg{From: "Server", Content: "Вы " + member.DisplayName}); err != nil {
+		return err
 	}
-	if !h.chat.Join(member, h.out.TrySend, cancel) {
+	if !h.chat.Join(member, h.trySendMessage, cancel) {
 		return errors.New("session already joined")
 	}
 	defer h.chat.Leave(s.ID())
@@ -130,8 +133,8 @@ func (h *connHandler) readClientName() (user.Name, error) {
 
 	prompt := "Введите свое имя"
 	for {
-		if !h.out.TrySend(message.Msg{From: "Server", Content: prompt}) {
-			return "", errOutboxFull
+		if err := h.enqueueMessage(message.Msg{From: "Server", Content: prompt}); err != nil {
+			return "", err
 		}
 		data, err := h.framer.ReadFrame()
 		if err != nil {
@@ -146,13 +149,24 @@ func (h *connHandler) readClientName() (user.Name, error) {
 	}
 }
 
-func (h *connHandler) writeMessage(m message.Msg) error {
-	if err := h.conn.SetWriteDeadline(time.Now().Add(h.cfg.Timeouts.Write)); err != nil {
-		return err
-	}
-
+func (h *connHandler) enqueueMessage(m message.Msg) error {
 	data, err := m.Marshal()
 	if err != nil {
+		return err
+	}
+	if !h.out.TrySend(data) {
+		return errOutboxFull
+	}
+	return nil
+}
+
+// trySendMessage adapts room delivery to the connection's byte queue.
+func (h *connHandler) trySendMessage(m message.Msg) bool {
+	return h.enqueueMessage(m) == nil
+}
+
+func (h *connHandler) writeFrame(data []byte) error {
+	if err := h.conn.SetWriteDeadline(time.Now().Add(h.cfg.Timeouts.Write)); err != nil {
 		return err
 	}
 	return h.framer.WriteFrame(data)

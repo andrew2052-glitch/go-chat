@@ -122,9 +122,15 @@ func TestDisconnectBeforeName(t *testing.T) {
 	defer close(stop)
 	go chat.Serve(stop)
 	observer := room.Member{SessionID: "observer", DisplayName: "Bob@observer"}
-	out := newOutbox(outboxCapacity)
-	chat.Join(observer, out.TrySend, func() {})
-	messages := out.queue
+	messages := make(chan message.Msg, 4)
+	chat.Join(observer, func(m message.Msg) bool {
+		select {
+		case messages <- m:
+			return true
+		default:
+			return false
+		}
+	}, func() { t.Error("observer disconnected") })
 	<-messages // Initial online count.
 	if msg := <-messages; msg.Content != observer.DisplayName+" подключился" {
 		t.Fatalf("unexpected join announcement: %v", msg)
@@ -191,7 +197,7 @@ func TestConnectionTimeouts(t *testing.T) {
 				case "idle":
 					done <- h.readMessages(context.Background(), "Alice@local")
 				case "write":
-					done <- h.writeMessage(message.Msg{})
+					done <- h.writeFrame([]byte("{}"))
 				}
 			}()
 			select {

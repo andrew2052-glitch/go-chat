@@ -1,27 +1,30 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
 	"sync"
 	"testing"
 
+	"andrewka/chat/internal/framing"
 	"andrewka/chat/internal/message"
 	"andrewka/chat/internal/room"
 )
 
 func TestOutboxDrain(t *testing.T) {
 	o := newOutbox(2)
-	first, second := message.Msg{Content: "first"}, message.Msg{Content: "second"}
+	first, second := []byte("first"), []byte("second")
 	if !o.TrySend(first) || !o.TrySend(second) || o.TrySend(first) {
 		t.Fatal("queue capacity not respected")
 	}
 	o.close()
-	var got []message.Msg
-	err := o.writeLoop(context.Background(), func(m message.Msg) error { got = append(got, m); return nil })
-	if err != nil || !slices.Equal(got, []message.Msg{first, second}) || o.TrySend(first) {
+	var got [][]byte
+	err := o.writeLoop(context.Background(), func(m []byte) error { got = append(got, m); return nil })
+	if err != nil || !slices.EqualFunc(got, [][]byte{first, second}, bytes.Equal) || o.TrySend(first) {
 		t.Fatalf("drain: %v, %v", got, err)
 	}
 }
@@ -30,14 +33,14 @@ func TestOutboxAbort(t *testing.T) {
 	for _, cancelFirst := range []bool{false, true} {
 		ctx, cancel := context.WithCancel(context.Background())
 		o := newOutbox(2)
-		o.TrySend(message.Msg{})
-		o.TrySend(message.Msg{})
+		o.TrySend([]byte("data"))
+		o.TrySend([]byte("data"))
 		failed := errors.New("write failed")
 		if cancelFirst {
 			cancel()
 		}
 		calls := 0
-		err := o.writeLoop(ctx, func(message.Msg) error { calls++; return failed })
+		err := o.writeLoop(ctx, func([]byte) error { calls++; return failed })
 		cancel()
 		if cancelFirst && (err != nil || calls != 0) {
 			t.Fatalf("canceled writer: %d calls, %v", calls, err)
@@ -45,7 +48,7 @@ func TestOutboxAbort(t *testing.T) {
 		if !cancelFirst && (err != failed || calls != 1) {
 			t.Fatalf("failed writer: %d calls, %v", calls, err)
 		}
-		if o.TrySend(message.Msg{}) {
+		if o.TrySend([]byte("data")) {
 			t.Fatal("accepted after writer stopped")
 		}
 	}
@@ -63,7 +66,7 @@ func TestOutboxConcurrentClose(t *testing.T) {
 			defer wg.Done()
 			<-start
 			value := strconv.Itoa(i)
-			if o.TrySend(message.Msg{Content: value}) {
+			if o.TrySend([]byte(value)) {
 				accepted <- value
 			}
 		}()
@@ -76,11 +79,11 @@ func TestOutboxConcurrentClose(t *testing.T) {
 	for v := range accepted {
 		want[v] = true
 	}
-	err := o.writeLoop(context.Background(), func(m message.Msg) error {
-		if !want[m.Content] {
+	err := o.writeLoop(context.Background(), func(m []byte) error {
+		if !want[string(m)] {
 			t.Fatalf("unexpected message: %v", m)
 		}
-		delete(want, m.Content)
+		delete(want, string(m))
 		return nil
 	})
 	if err != nil || len(want) != 0 {
@@ -90,6 +93,7 @@ func TestOutboxConcurrentClose(t *testing.T) {
 
 func TestOutboxSharedByRooms(t *testing.T) {
 	o := newOutbox(outboxCapacity)
+	h := &connHandler{out: o}
 	a, b := room.New(), room.New()
 	stop := make(chan struct{})
 	defer close(stop)
@@ -97,7 +101,7 @@ func TestOutboxSharedByRooms(t *testing.T) {
 	go b.Serve(stop)
 	member := room.Member{SessionID: "one", DisplayName: "Ann"}
 	for _, r := range []*room.Room{a, b} {
-		if !r.Join(member, o.TrySend, func() { t.Error("unexpected disconnect") }) {
+		if !r.Join(member, h.trySendMessage, func() { t.Error("unexpected disconnect") }) {
 			t.Fatal("join rejected")
 		}
 		<-o.queue // Online count.
@@ -107,11 +111,44 @@ func TestOutboxSharedByRooms(t *testing.T) {
 	b.Send(message.Msg{Content: "still here"})
 	b.Leave(member.SessionID)
 	select {
-	case m := <-o.queue:
+	case data := <-o.queue:
+		var m message.Msg
+		if err := json.Unmarshal(data, &m); err != nil {
+			t.Fatal(err)
+		}
 		if m.Content != "still here" {
 			t.Fatalf("unexpected message: %v", m)
 		}
 	default:
 		t.Fatal("leaving one room interrupted the other")
+	}
+}
+
+func TestOutboxSharedBuffer(t *testing.T) {
+	const payload = `{"content":"Привет"}`
+	data := []byte(payload)
+	var wg sync.WaitGroup
+	for range 2 {
+		o := newOutbox(1)
+		if !o.TrySend(data) {
+			t.Fatal("enqueue failed")
+		}
+		o.close()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var dst bytes.Buffer
+			framer := framing.NewLineFramer(&dst, 1024)
+			if err := o.writeLoop(context.Background(), framer.WriteFrame); err != nil {
+				t.Error(err)
+			}
+			if dst.String() != payload+"\n" {
+				t.Errorf("unexpected frame %q", dst.String())
+			}
+		}()
+	}
+	wg.Wait()
+	if string(data) != payload {
+		t.Fatal("shared payload was modified")
 	}
 }
