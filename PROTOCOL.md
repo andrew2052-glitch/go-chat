@@ -30,7 +30,7 @@ LF, получатель также принимает CRLF. Переводы с
 | `command` | Клиент → сервер | `hello`, `login`, `send_message` | Обязателен |
 | `response` | Сервер → автор команды | `welcome`, `login_success`, `message_sent` | Обязателен, совпадает с командой |
 | `event` | Сервер → участники | `message_created` | Поле отсутствует |
-| `error` | Сервер → клиент | `invalid_request`, `invalid_payload`, `unknown_command`, `room_not_found`, `unsupported_version` | Возвращается, если известен |
+| `error` | Сервер → клиент | `invalid_request`, `invalid_payload`, `unknown_command`, `unexpected_command`, `room_not_found`, `unsupported_version` | Возвращается, если известен |
 
 ## Согласование версии
 
@@ -131,11 +131,23 @@ LF, получатель также принимает CRLF. Переводы с
 имя поля в JSON, `code` — причину ошибки. Код `required` означает, что поле отсутствует,
 пустое или содержит только пробельные символы. Код `invalid_id` означает,
 что формат или версия UUID не подходят для поля.
+Код `invalid_type` означает, что тип значения JSON не подходит для поля,
+например `{"name":42}`. Если декодер не указал поле, в `field` возвращается `payload`.
 Клиент использует эти два поля для обработки ошибки и может показать
 пользователю текст из `message`.
 
 ```json
 {"kind":"error","type":"invalid_payload","request_id":"42","payload":{"field":"content","code":"required","message":"Заполните обязательное поле"}}
+```
+
+Если сервер не знает тип команды, клиент получает `unknown_command`.
+Если команда известна, но недоступна на текущем этапе сессии, клиент
+получает `unexpected_command`. Например, при попытке выполнить `login` до
+`hello` сессия сохраняет исходное состояние. Клиент может отправить
+`hello`, дождаться `welcome` и повторить вход.
+
+```json
+{"kind":"error","type":"unexpected_command","request_id":"002","payload":{"message":"Команда недоступна в текущем состоянии сессии"}}
 ```
 
 При повреждённом JSON идентификатор может быть недоступен.

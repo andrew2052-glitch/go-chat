@@ -42,6 +42,7 @@ func TestDefinitions(t *testing.T) {
 	body := protocol.ErrorPayload{Message: "error"}
 	checkDefinition(t, protocol.RoomNotFound, protocol.KindError, protocol.TypeRoomNotFound, "007", body)
 	checkDefinition(t, protocol.UnknownCommand, protocol.KindError, protocol.TypeUnknownCommand, "008", body)
+	checkDefinition(t, protocol.UnexpectedCommand, protocol.KindError, protocol.TypeUnexpectedCommand, "009", body)
 	checkDefinition(t, protocol.InvalidRequest, protocol.KindError, protocol.TypeInvalidRequest, "", body)
 }
 

@@ -23,6 +23,7 @@ var (
 	InvalidRequest     = Definition[ErrorPayload]{typ: TypeInvalidRequest}
 	InvalidPayload     = Definition[ValidationErrorPayload]{typ: TypeInvalidPayload}
 	UnknownCommand     = Definition[ErrorPayload]{typ: TypeUnknownCommand}
+	UnexpectedCommand  = Definition[ErrorPayload]{typ: TypeUnexpectedCommand}
 )
 
 func (t Type) kind() Kind {
@@ -33,7 +34,8 @@ func (t Type) kind() Kind {
 		return KindResponse
 	case TypeMessageCreated:
 		return KindEvent
-	case TypeUnsupportedVersion, TypeRoomNotFound, TypeInvalidRequest, TypeInvalidPayload, TypeUnknownCommand:
+	case TypeUnsupportedVersion, TypeRoomNotFound, TypeInvalidRequest, TypeInvalidPayload,
+		TypeUnknownCommand, TypeUnexpectedCommand:
 		return KindError
 	default:
 		return ""

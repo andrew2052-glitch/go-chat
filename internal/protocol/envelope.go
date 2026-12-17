@@ -33,6 +33,7 @@ const (
 	TypeInvalidRequest     Type = "invalid_request"
 	TypeInvalidPayload     Type = "invalid_payload"
 	TypeUnknownCommand     Type = "unknown_command"
+	TypeUnexpectedCommand  Type = "unexpected_command"
 )
 
 // Envelope carries one command, response, event or error. Payload is decoded

@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -18,6 +19,9 @@ type ValidationCode string
 
 // CodeRequired indicates a missing, empty or whitespace-only field.
 const CodeRequired ValidationCode = "required"
+
+// CodeInvalidType indicates a JSON value incompatible with the expected field type.
+const CodeInvalidType ValidationCode = "invalid_type"
 
 // CodeInvalidID indicates a non-empty ID with an incorrect format.
 const CodeInvalidID ValidationCode = "invalid_id"
@@ -41,6 +45,8 @@ func (c ValidationCode) message() string {
 		return "Заполните обязательное поле"
 	case CodeInvalidTime:
 		return "Укажите время в UTC"
+	case CodeInvalidType:
+		return "Неверный тип значения поля"
 	case CodeInvalidID:
 		return "Ожидается UUID нужной версии в нижнем регистре с дефисами"
 	default:
@@ -83,7 +89,15 @@ func NewInvalidPayload(requestID string, err error) (Envelope, error) {
 	}
 	var failure *ValidationError
 	if !errors.As(err, &failure) || failure == nil {
-		return Envelope{}, err
+		var mismatch *json.UnmarshalTypeError
+		if !errors.Is(err, ErrInvalidPayload) || !errors.As(err, &mismatch) || mismatch == nil {
+			return Envelope{}, err
+		}
+		field := mismatch.Field
+		if field == "" {
+			field = "payload"
+		}
+		failure = &ValidationError{Field: field, Code: CodeInvalidType}
 	}
 	return InvalidPayload.New(requestID, ValidationErrorPayload{
 		Field:   failure.Field,
