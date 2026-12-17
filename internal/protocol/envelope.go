@@ -44,6 +44,8 @@ type Envelope struct {
 	Payload   json.RawMessage `json:"payload"`
 }
 
+var errUnknownType = errors.New("unknown type")
+
 func (e Envelope) Validate() error {
 	switch e.Kind {
 	case KindCommand, KindResponse:
@@ -62,17 +64,19 @@ func (e Envelope) Validate() error {
 		return fmt.Errorf("unknown kind %q", e.Kind)
 	}
 
-	expected := e.Type.kind()
-	if expected == "" {
-		return fmt.Errorf("unknown type %q", e.Type)
-	}
-	if e.Kind != expected {
-		return fmt.Errorf("type %q requires kind %q", e.Type, expected)
-	}
-
 	data := bytes.TrimSpace(e.Payload)
 	if len(data) == 0 || data[0] != '{' || !json.Valid(data) {
 		return errors.New("payload must be a JSON object")
+	}
+	if strings.TrimSpace(string(e.Type)) == "" {
+		return errors.New("type is required")
+	}
+	expected := e.Type.kind()
+	if expected == "" {
+		return fmt.Errorf("%w %q", errUnknownType, e.Type)
+	}
+	if e.Kind != expected {
+		return fmt.Errorf("type %q requires kind %q", e.Type, expected)
 	}
 	return nil
 }
@@ -87,14 +91,23 @@ func Decode(data []byte) (Envelope, error) {
 		ID json.RawMessage `json:"request_id"`
 	}{Envelope: &e}
 	if err := json.Unmarshal(data, &wire); err != nil {
-		return Envelope{}, err
+		return Envelope{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
 	if wire.ID != nil {
-		if err := json.Unmarshal(wire.ID, &e.RequestID); err != nil || e.RequestID == "" {
-			return Envelope{}, errors.New("request_id must be a non-empty string")
+		if err := json.Unmarshal(wire.ID, &e.RequestID); err != nil {
+			return Envelope{}, fmt.Errorf("%w: request_id: %w", ErrInvalidRequest, err)
+		}
+		if strings.TrimSpace(e.RequestID) == "" {
+			return Envelope{}, fmt.Errorf("%w: request_id must be a non-empty string", ErrInvalidRequest)
 		}
 	}
-	return e, e.Validate()
+	if err := e.Validate(); err != nil {
+		if e.Kind == KindCommand && errors.Is(err, errUnknownType) {
+			return e, fmt.Errorf("%w: %q", ErrUnknownCommand, e.Type)
+		}
+		return e, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+	}
+	return e, nil
 }
 
 // Encode returns a JSON object without the frame delimiter.

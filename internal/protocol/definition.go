@@ -72,10 +72,19 @@ func (d Definition[T]) Decode(env Envelope) (T, error) {
 	}
 	var payload T
 	if err := json.Unmarshal(env.Payload, &payload); err != nil {
-		return zero, fmt.Errorf("decode %q payload: %w", d.typ, err)
+		return zero, d.payloadError(err)
 	}
 	if err := payload.Validate(); err != nil {
-		return zero, fmt.Errorf("validate %q payload: %w", d.typ, err)
+		return zero, d.payloadError(err)
 	}
 	return payload, nil
+}
+
+// Only command payloads originate from the client. A failure decoding a
+// server-generated reply must not be reported as a client mistake.
+func (d Definition[T]) payloadError(err error) error {
+	if d.typ.kind() == KindCommand {
+		return fmt.Errorf("%w: %q: %w", ErrInvalidPayload, d.typ, err)
+	}
+	return fmt.Errorf("decode %q payload: %w", d.typ, err)
 }
