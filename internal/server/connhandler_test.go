@@ -334,3 +334,108 @@ func TestConnectionLogs(t *testing.T) {
 		})
 	}
 }
+
+func TestDrainAfterHalfClose(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	peer, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	peer.SetDeadline(time.Now().Add(3 * time.Second))
+	conn, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	chat := room.New()
+	stop := make(chan struct{})
+	defer close(stop)
+	go chat.Serve(stop)
+	h := newConnHandler(conn, chat, DefaultConfig().Connection)
+	done := make(chan error, 1)
+	go func() { done <- h.serve(context.Background()) }()
+	if _, err := io.WriteString(peer, "Ann\nfirst\nlast\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := peer.(*net.TCPConn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	dec := json.NewDecoder(peer)
+	for {
+		var msg message.Msg
+		err := dec.Decode(&msg)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if msg.From != "Server" {
+			got = append(got, msg.Content)
+		}
+	}
+	if len(got) != 2 || got[0] != "first" || got[1] != "last" {
+		t.Fatalf("received %q", got)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDrainInterrupted(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"timeout", context.DeadlineExceeded}, {"cancel", context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			cfg := DefaultConfig().Connection
+			cfg.Timeouts.Write = 50 * time.Millisecond
+			h := newConnHandler(nil, nil, cfg)
+			h.out.TrySend([]byte("last"))
+			started := make(chan struct{})
+			go h.out.writeLoop(ctx, func([]byte) error { close(started); <-ctx.Done(); return ctx.Err() })
+			<-started
+			if tc.want == context.Canceled {
+				cancel()
+			}
+			if err := h.drain(ctx); !errors.Is(err, tc.want) {
+				t.Fatalf("drain: got %v, want %v", err, tc.want)
+			}
+			cancel()
+			if err := h.out.Wait(); !errors.Is(err, context.Canceled) {
+				t.Fatalf("writer: %v", err)
+			}
+		})
+	}
+}
+
+type failingWriterConn struct {
+	net.Conn
+	err error
+}
+
+func (c failingWriterConn) Write([]byte) (int, error) { return 0, c.err }
+
+func TestServePreservesWriteError(t *testing.T) {
+	conn, peer := net.Pipe()
+	defer peer.Close()
+	defer conn.Close()
+	failure := errors.New("write failed")
+	h := newConnHandler(failingWriterConn{conn, failure}, nil, DefaultConfig().Connection)
+	if err := h.serve(context.Background()); !errors.Is(err, failure) {
+		t.Fatalf("serve: got %v, want %v", err, failure)
+	}
+	if err := h.out.Wait(); !errors.Is(err, failure) {
+		t.Fatalf("writer: %v", err)
+	}
+}

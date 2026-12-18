@@ -38,7 +38,8 @@ func newConnHandler(conn net.Conn, chat *room.Room, cfg ConnectionConfig) *connH
 }
 
 func (h *connHandler) serve(parent context.Context) error {
-	ctx, cancel := context.WithCancel(parent)
+	ctx, stop := context.WithCancelCause(parent)
+	cancel := func() { stop(nil) }
 	connClosed := make(chan struct{})
 	context.AfterFunc(ctx, func() {
 		h.conn.Close()
@@ -59,18 +60,46 @@ func (h *connHandler) serve(parent context.Context) error {
 	}
 	defer s.Close()
 
-	writerDone := make(chan struct{})
 	go func() {
-		defer close(writerDone)
 		if err := h.out.writeLoop(ctx, h.writeFrame); err != nil {
-			cancel()
+			stop(err)
 		}
 	}()
 	defer func() {
 		cancel()
-		<-writerDone
+		h.out.Wait()
 	}()
 
+	err = h.serveChat(ctx, s, cancel)
+	// A failed write closes the connection and can also cause a read error.
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	return h.drain(ctx)
+}
+
+// drain bounds the total wait, even though each frame has its own write deadline.
+func (h *connHandler) drain(ctx context.Context) error {
+	h.out.close()
+	timer := time.NewTimer(h.cfg.Timeouts.Write)
+	defer timer.Stop()
+	select {
+	case <-h.out.Done():
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		return h.out.Wait()
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-timer.C:
+		return context.DeadlineExceeded
+	}
+}
+
+func (h *connHandler) serveChat(ctx context.Context, s *session.Session, cancel context.CancelFunc) error {
 	name, err := h.readClientName()
 	if err != nil {
 		return err

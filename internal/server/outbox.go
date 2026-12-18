@@ -8,13 +8,15 @@ import (
 // One connection owns the queue. Multiple producers may enqueue messages,
 // but only the writer calls write.
 type outbox struct {
-	mu     sync.Mutex
-	closed bool
-	queue  chan []byte
+	mu       sync.Mutex
+	closed   bool
+	queue    chan []byte
+	done     chan struct{}
+	writeErr error // Published by closing done.
 }
 
 func newOutbox(capacity int) *outbox {
-	return &outbox{queue: make(chan []byte, capacity)}
+	return &outbox{queue: make(chan []byte, capacity), done: make(chan struct{})}
 }
 
 // TrySend never waits for space. A full or closed queue rejects the message.
@@ -43,9 +45,22 @@ func (o *outbox) close() {
 	}
 }
 
-// Canceling ctx aborts the drain. The connection owner interrupts pending I/O.
-func (o *outbox) writeLoop(ctx context.Context, write func([]byte) error) error {
-	defer o.close()
+// Done closes when the single writer exits, including on failure.
+func (o *outbox) Done() <-chan struct{} { return o.done }
+
+// Wait returns the same write result to every waiter.
+func (o *outbox) Wait() error {
+	<-o.done
+	return o.writeErr
+}
+
+// Start writeLoop exactly once. Canceling ctx aborts the drain. The connection owner interrupts pending I/O.
+func (o *outbox) writeLoop(ctx context.Context, write func([]byte) error) (err error) {
+	defer func() {
+		o.close()
+		o.writeErr = err
+		close(o.done)
+	}()
 	for {
 		select {
 		case <-ctx.Done():
