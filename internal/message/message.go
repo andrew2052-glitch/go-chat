@@ -1,22 +1,24 @@
 package message
 
-import (
-	"encoding/json"
-)
+import "time"
+
+const HistorySize = 100
+
+type Kind uint8
 
 const (
-	HistorySize = 100
+	Chat Kind = iota
+	Online
+	Joined
+	Left
 )
 
+// Msg holds a room event independent of its wire representation.
 type Msg struct {
-	From    string
-	Content string
-}
-
-func (m Msg) String() string {
-	return m.From + ": " + m.Content
-}
-
-func (m Msg) Marshal() ([]byte, error) {
-	return json.Marshal(m)
+	Kind        Kind
+	ID          string
+	CreatedAt   time.Time
+	From        string
+	Content     string
+	OnlineCount int
 }

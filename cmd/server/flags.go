@@ -25,7 +25,7 @@ func parseConfig(args []string, lookupEnv func(string) (string, bool)) (appConfi
 
 	t := &cfg.Connection.Timeouts
 	fs.DurationVar(&t.Handshake, "handshake-timeout", t.Handshake, "Время на установку TLS-соединения")
-	fs.DurationVar(&t.Name, "name-timeout", t.Name, "Время на ввод имени")
+	fs.DurationVar(&t.Name, "name-timeout", t.Name, "Время на согласование версии и вход")
 	fs.DurationVar(&t.Idle, "idle-timeout", t.Idle, "Время ожидания следующего сообщения")
 	fs.DurationVar(&t.Write, "write-timeout", t.Write, "Время на отправку одного сообщения")
 

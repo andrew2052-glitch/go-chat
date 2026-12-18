@@ -2,8 +2,6 @@
 package room
 
 import (
-	"fmt"
-
 	"andrewka/chat/internal/broadcaster"
 	"andrewka/chat/internal/message"
 )
@@ -22,13 +20,17 @@ type joinRequest struct {
 }
 
 type Room struct {
+	id       string
 	entering chan joinRequest
 	leaving  chan string
 	messages chan message.Msg
 }
 
-func New() *Room {
+func (r *Room) ID() string { return r.id }
+
+func New(id string) *Room {
 	return &Room{
+		id:       id,
 		entering: make(chan joinRequest),
 		leaving:  make(chan string),
 		messages: make(chan message.Msg),
@@ -72,9 +74,9 @@ func (r *Room) Serve(stop <-chan struct{}) {
 			name := req.member.DisplayName
 			members[id] = name
 			// The new member receives its own announcement once, through history.
-			publish(message.Msg{From: "Server", Content: name + " подключился"})
+			publish(message.Msg{Kind: message.Joined, From: name})
 			delivery.Register(id, req.trySend, req.disconnect)
-			delivery.Send(id, message.Msg{From: "Server", Content: fmt.Sprintf("В сети %d пользователей", delivery.Count())})
+			delivery.Send(id, message.Msg{Kind: message.Online, OnlineCount: delivery.Count()})
 			for msg := range recent.all() {
 				delivery.Send(id, msg)
 			}
@@ -83,7 +85,7 @@ func (r *Room) Serve(stop <-chan struct{}) {
 			if name, ok := members[id]; ok {
 				delete(members, id)
 				delivery.Unregister(id)
-				publish(message.Msg{From: "Server", Content: name + " отключился"})
+				publish(message.Msg{Kind: message.Left, From: name})
 			}
 		}
 	}

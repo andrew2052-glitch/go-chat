@@ -5,16 +5,16 @@ import (
 	"andrewka/chat/internal/message"
 	"andrewka/chat/internal/room"
 	"andrewka/chat/internal/session"
-	"andrewka/chat/internal/user"
+
 	"context"
 	"crypto/tls"
 	"errors"
-	"io"
+
 	"net"
 	"time"
 )
 
-// Allow a full history, live traffic, the greeting and the online count.
+// Allow a full history, live traffic, the login response and the online count.
 const outboxCapacity = 2*message.HistorySize + 2
 
 var errOutboxFull = errors.New("outgoing queue full or closed")
@@ -99,50 +99,6 @@ func (h *connHandler) drain(ctx context.Context) error {
 	}
 }
 
-func (h *connHandler) serveChat(ctx context.Context, s *session.Session, cancel context.CancelFunc) error {
-	name, err := h.readClientName()
-	if err != nil {
-		return err
-	}
-
-	member := room.Member{
-		SessionID:   s.ID(),
-		DisplayName: string(name) + "@" + h.conn.RemoteAddr().String(),
-	}
-	if err := h.enqueueMessage(message.Msg{From: "Server", Content: "Вы " + member.DisplayName}); err != nil {
-		return err
-	}
-	if !h.chat.Join(member, h.trySendMessage, cancel) {
-		return errors.New("session already joined")
-	}
-	defer h.chat.Leave(s.ID())
-
-	return h.readMessages(ctx, member.DisplayName)
-}
-
-func (h *connHandler) readMessages(ctx context.Context, sender string) error {
-	for ctx.Err() == nil {
-		if err := h.conn.SetReadDeadline(time.Now().Add(h.cfg.Timeouts.Idle)); err != nil {
-			return err
-		}
-
-		data, err := h.framer.ReadFrame()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-
-		h.chat.Send(message.Msg{
-			From:    sender,
-			Content: string(data),
-		})
-	}
-
-	return nil
-}
-
 func (h *connHandler) handshake(ctx context.Context) error {
 	conn, ok := h.conn.(*tls.Conn)
 	if !ok {
@@ -153,45 +109,6 @@ func (h *connHandler) handshake(ctx context.Context) error {
 	defer cancel()
 
 	return conn.HandshakeContext(ctx)
-}
-
-func (h *connHandler) readClientName() (user.Name, error) {
-	if err := h.conn.SetReadDeadline(time.Now().Add(h.cfg.Timeouts.Name)); err != nil {
-		return "", err
-	}
-
-	prompt := "Введите свое имя"
-	for {
-		if err := h.enqueueMessage(message.Msg{From: "Server", Content: prompt}); err != nil {
-			return "", err
-		}
-		data, err := h.framer.ReadFrame()
-		if err != nil {
-			return "", err
-		}
-
-		name, err := user.ParseName(string(data))
-		if err == nil {
-			return name, nil
-		}
-		prompt = "Некорректное имя"
-	}
-}
-
-func (h *connHandler) enqueueMessage(m message.Msg) error {
-	data, err := m.Marshal()
-	if err != nil {
-		return err
-	}
-	if !h.out.TrySend(data) {
-		return errOutboxFull
-	}
-	return nil
-}
-
-// trySendMessage adapts room delivery to the connection's byte queue.
-func (h *connHandler) trySendMessage(m message.Msg) bool {
-	return h.enqueueMessage(m) == nil
 }
 
 func (h *connHandler) writeFrame(data []byte) error {

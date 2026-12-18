@@ -1,6 +1,7 @@
 package server
 
 import (
+	"andrewka/chat/internal/id"
 	"andrewka/chat/internal/room"
 	"context"
 	"crypto/tls"
@@ -44,7 +45,14 @@ func (s *Server) Run(ctx context.Context) error {
 func (s *Server) serve(parent context.Context, listener net.Listener) error {
 	ctx, cancel := context.WithCancel(parent)
 	closeListener := context.AfterFunc(ctx, func() { listener.Close() })
-	chat := room.New()
+	roomID, err := id.NewPersistent()
+	if err != nil {
+		closeListener()
+		cancel()
+		listener.Close()
+		return err
+	}
+	chat := room.New(roomID)
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	go func() { defer close(done); chat.Serve(stop) }()

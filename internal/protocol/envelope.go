@@ -21,6 +21,9 @@ const (
 type Type string
 
 const (
+	TypeRoomInfo           Type = "room_info"
+	TypeUserJoined         Type = "user_joined"
+	TypeUserLeft           Type = "user_left"
 	TypeHello              Type = "hello"
 	TypeWelcome            Type = "welcome"
 	TypeLogin              Type = "login"

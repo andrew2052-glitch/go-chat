@@ -1,9 +1,10 @@
 package server
 
 import (
-	"andrewka/chat/internal/message"
+	"andrewka/chat/internal/protocol"
+
 	"context"
-	"encoding/json"
+
 	"io"
 	"log/slog"
 	"net"
@@ -68,31 +69,15 @@ func TestIndependentServersAndRestart(t *testing.T) {
 		if err := c.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 			t.Fatal(err)
 		}
-		decoder := json.NewDecoder(c)
-		read := func() string {
-			t.Helper()
-			var m message.Msg
-			if err := decoder.Decode(&m); err != nil {
-				t.Fatal(err)
-			}
-			return m.Content
-		}
-		write := func(line string) {
-			t.Helper()
-			if _, err := io.WriteString(c, line+"\n"); err != nil {
-				t.Fatal(err)
-			}
-		}
-		read() // Name prompt.
-		write("Alice")
-		read() // Welcome.
-		read() // Online count.
-		read() // Own join announcement should be the only history entry.
+		client := newWire(t, c)
+		roomID := client.login(t, "Alice")
+		client.read(t, protocol.TypeUserJoined)
 		send = func(text string) {
 			t.Helper()
-			write(text)
-			if got := read(); got != text {
-				t.Fatalf("got %q, want %q", got, text)
+			client.send(t, roomID, text)
+			_, event := client.confirm(t)
+			if event.Content != text {
+				t.Fatalf("got %q, want %q", event.Content, text)
 			}
 		}
 		stop = func() {

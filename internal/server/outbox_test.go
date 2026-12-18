@@ -3,15 +3,16 @@ package server
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"andrewka/chat/internal/framing"
 	"andrewka/chat/internal/message"
+	"andrewka/chat/internal/protocol"
 	"andrewka/chat/internal/room"
 )
 
@@ -94,29 +95,30 @@ func TestOutboxConcurrentClose(t *testing.T) {
 func TestOutboxSharedByRooms(t *testing.T) {
 	o := newOutbox(outboxCapacity)
 	h := &connHandler{out: o}
-	a, b := room.New(), room.New()
+	a, b := room.New(testRoomID), room.New("01945f12-2a81-7000-8000-0123456789ab")
 	stop := make(chan struct{})
 	defer close(stop)
 	go a.Serve(stop)
 	go b.Serve(stop)
 	member := room.Member{SessionID: "one", DisplayName: "Ann"}
 	for _, r := range []*room.Room{a, b} {
-		if !r.Join(member, h.trySendMessage, func() { t.Error("unexpected disconnect") }) {
+		if !r.Join(member, h.roomSender(r.ID()), func() { t.Error("unexpected disconnect") }) {
 			t.Fatal("join rejected")
 		}
 		<-o.queue // Online count.
 		<-o.queue // Join announcement.
 	}
 	a.Leave(member.SessionID)
-	b.Send(message.Msg{Content: "still here"})
+	b.Send(message.Msg{ID: "01945f12-2a82-7000-8000-0123456789ab", From: "Ann", CreatedAt: time.Now().UTC(), Content: "still here"})
 	b.Leave(member.SessionID)
 	select {
 	case data := <-o.queue:
-		var m message.Msg
-		if err := json.Unmarshal(data, &m); err != nil {
+		env, err := protocol.Decode(data)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if m.Content != "still here" {
+		m, err := protocol.MessageCreated.Decode(env)
+		if err != nil || m.RoomID != b.ID() || m.Content != "still here" {
 			t.Fatalf("unexpected message: %v", m)
 		}
 	default:

@@ -2,6 +2,7 @@ package server
 
 import (
 	"andrewka/chat/internal/message"
+	"andrewka/chat/internal/protocol"
 	"andrewka/chat/internal/room"
 	"bufio"
 	"bytes"
@@ -25,7 +26,7 @@ func TestPipelinedInput(t *testing.T) {
 	a, b := net.Pipe()
 	defer b.Close()
 	b.SetDeadline(time.Now().Add(3 * time.Second))
-	chat := room.New()
+	chat := room.New(testRoomID)
 	stop := make(chan struct{})
 	go chat.Serve(stop)
 	done := make(chan struct{})
@@ -34,27 +35,10 @@ func TestPipelinedInput(t *testing.T) {
 		defer close(stop)
 		srv.handleConn(context.Background(), a, chat)
 	}()
-	input := bufio.NewReader(b)
-	read := func() string {
-		t.Helper()
-		line, err := input.ReadBytes('\n')
-		if err != nil {
-			t.Fatal(err)
-		}
-		var m message.Msg
-		if err := json.Unmarshal(line, &m); err != nil {
-			t.Fatal(err)
-		}
-		return m.Content
-	}
-	read()
-	if _, err := io.WriteString(b, "   \n Alice \nhello\nworld\n"); err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"Некорректное имя", "Вы Alice@pipe", "В сети 1 пользователей", "Alice@pipe подключился", "hello", "world"} {
-		if got := read(); got != want {
-			t.Fatalf("got %q, want %q", got, want)
-		}
+	client := newWire(t, b)
+	client.write(t, "Alice", loginLine, helloLine, badLogin, loginLine)
+	for _, typ := range []protocol.Type{protocol.TypeInvalidRequest, protocol.TypeUnexpectedCommand, protocol.TypeWelcome, protocol.TypeInvalidPayload, protocol.TypeLoginSuccess, protocol.TypeRoomInfo, protocol.TypeUserJoined} {
+		client.read(t, typ)
 	}
 	b.Close()
 	select {
@@ -85,17 +69,12 @@ func TestShutdown(t *testing.T) {
 		}
 		defer c.Close()
 		c.SetDeadline(time.Now().Add(3 * time.Second))
-		r := bufio.NewReader(c)
-		if _, err := r.ReadString('\n'); err != nil {
-			t.Fatal(err)
-		}
+		client := newWire(t, c)
 		if i == 0 {
-			if _, err := io.WriteString(c, "Alice\n"); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := r.ReadString('\n'); err != nil {
-				t.Fatal(err)
-			}
+			client.login(t, "Ann")
+		} else {
+			client.write(t, helloLine)
+			client.read(t, protocol.TypeWelcome)
 		}
 	}
 	cancel()
@@ -109,7 +88,7 @@ func TestShutdown(t *testing.T) {
 	}
 }
 
-func TestDisconnectBeforeName(t *testing.T) {
+func TestDisconnectBeforeLogin(t *testing.T) {
 	server, peer := net.Pipe()
 	defer server.Close()
 	defer peer.Close()
@@ -117,7 +96,7 @@ func TestDisconnectBeforeName(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	chat := room.New()
+	chat := room.New(testRoomID)
 	stop := make(chan struct{})
 	defer close(stop)
 	go chat.Serve(stop)
@@ -132,7 +111,7 @@ func TestDisconnectBeforeName(t *testing.T) {
 		}
 	}, func() { t.Error("observer disconnected") })
 	<-messages // Initial online count.
-	if msg := <-messages; msg.Content != observer.DisplayName+" подключился" {
+	if msg := <-messages; msg.Kind != message.Joined || msg.From != observer.DisplayName {
 		t.Fatalf("unexpected join announcement: %v", msg)
 	}
 
@@ -141,9 +120,9 @@ func TestDisconnectBeforeName(t *testing.T) {
 		done <- newConnHandler(server, chat, DefaultConfig().Connection).serve(ctx)
 	}()
 
-	if _, err := bufio.NewReader(peer).ReadString('\n'); err != nil {
-		t.Fatal(err)
-	}
+	client := newWire(t, peer)
+	client.write(t, helloLine)
+	client.read(t, protocol.TypeWelcome)
 	peer.Close()
 
 	select {
@@ -151,8 +130,8 @@ func TestDisconnectBeforeName(t *testing.T) {
 		if ctx.Err() != nil {
 			t.Fatal("disconnect canceled the parent context")
 		}
-		if err != io.EOF {
-			t.Fatalf("got %v, want io.EOF", err)
+		if err != nil {
+			t.Fatalf("got %v, want clean disconnect", err)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("handler did not exit")
@@ -186,7 +165,11 @@ func TestConnectionTimeouts(t *testing.T) {
 			case "write":
 				cfg.Timeouts.Write = short
 			}
-			h := newConnHandler(conn, nil, cfg)
+			chat := room.New(testRoomID)
+			stop := make(chan struct{})
+			defer close(stop)
+			go chat.Serve(stop)
+			h := newConnHandler(conn, chat, cfg)
 			done := make(chan error, 1)
 			go func() {
 				switch operation {
@@ -195,11 +178,14 @@ func TestConnectionTimeouts(t *testing.T) {
 				case "name":
 					done <- h.serve(context.Background())
 				case "idle":
-					done <- h.readMessages(context.Background(), "Alice@local")
+					done <- h.serve(context.Background())
 				case "write":
 					done <- h.writeFrame([]byte("{}"))
 				}
 			}()
+			if operation == "idle" {
+				newWire(t, peer).login(t, "Ann")
+			}
 			select {
 			case err := <-done:
 				var netErr net.Error
@@ -247,6 +233,9 @@ func TestConfiguredLimits(t *testing.T) {
 	}
 	first := connect()
 	reader := bufio.NewReader(first)
+	if _, err := io.WriteString(first, "{}\n"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := reader.ReadString('\n'); err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +257,7 @@ func TestConfiguredLimits(t *testing.T) {
 	}
 	// Closing with unread bytes can cause a TCP reset.
 	if _, err := reader.ReadByte(); err != io.EOF && !errors.Is(err, syscall.ECONNRESET) {
-		t.Fatalf("oversized name: expected disconnect, got %v", err)
+		t.Fatalf("oversized frame: expected disconnect, got %v", err)
 	}
 }
 
@@ -278,8 +267,8 @@ func TestConnectionLogs(t *testing.T) {
 		input    string
 		wantWarn bool
 	}{
-		{"EOF before name", "", false},
-		{"name fills scanner buffer", "Alice", true},
+		{"EOF before login", "", false},
+		{"frame fills scanner buffer", "Alice", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs bytes.Buffer
@@ -295,11 +284,11 @@ func TestConnectionLogs(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				srv.handleConn(context.Background(), conn, room.New())
+				srv.handleConn(context.Background(), conn, room.New(testRoomID))
 			}()
-			if _, err := bufio.NewReader(peer).ReadString('\n'); err != nil {
-				t.Fatal(err)
-			}
+			client := newWire(t, peer)
+			client.write(t, "{}")
+			client.read(t, protocol.TypeInvalidRequest)
 			if tc.input != "" {
 				if _, err := io.WriteString(peer, tc.input); err != nil {
 					t.Fatal(err)
@@ -352,32 +341,39 @@ func TestDrainAfterHalfClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	chat := room.New()
+	chat := room.New(testRoomID)
 	stop := make(chan struct{})
 	defer close(stop)
 	go chat.Serve(stop)
 	h := newConnHandler(conn, chat, DefaultConfig().Connection)
 	done := make(chan error, 1)
 	go func() { done <- h.serve(context.Background()) }()
-	if _, err := io.WriteString(peer, "Ann\nfirst\nlast\n"); err != nil {
-		t.Fatal(err)
-	}
+	client := newWire(t, peer)
+	rid := client.login(t, "Ann")
+	client.send(t, rid, "first")
+	client.send(t, rid, "last")
 	if err := peer.(*net.TCPConn).CloseWrite(); err != nil {
 		t.Fatal(err)
 	}
 	var got []string
-	dec := json.NewDecoder(peer)
 	for {
-		var msg message.Msg
-		err := dec.Decode(&msg)
+		line, err := client.r.ReadBytes('\n')
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		if msg.From != "Server" {
-			got = append(got, msg.Content)
+		env, err := protocol.Decode(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env.Type == protocol.TypeMessageCreated {
+			m, err := protocol.MessageCreated.Decode(env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, m.Content)
 		}
 	}
 	if len(got) != 2 || got[0] != "first" || got[1] != "last" {
@@ -432,6 +428,7 @@ func TestServePreservesWriteError(t *testing.T) {
 	defer conn.Close()
 	failure := errors.New("write failed")
 	h := newConnHandler(failingWriterConn{conn, failure}, nil, DefaultConfig().Connection)
+	go io.WriteString(peer, helloLine+"\n")
 	if err := h.serve(context.Background()); !errors.Is(err, failure) {
 		t.Fatalf("serve: got %v, want %v", err, failure)
 	}

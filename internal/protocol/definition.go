@@ -11,6 +11,9 @@ type Definition[T Payload] struct {
 }
 
 var (
+	RoomInfo           = Definition[RoomInfoPayload]{typ: TypeRoomInfo}
+	UserJoined         = Definition[PresencePayload]{typ: TypeUserJoined}
+	UserLeft           = Definition[PresencePayload]{typ: TypeUserLeft}
 	Hello              = Definition[HelloPayload]{typ: TypeHello}
 	Welcome            = Definition[WelcomePayload]{typ: TypeWelcome}
 	Login              = Definition[LoginPayload]{typ: TypeLogin}
@@ -32,7 +35,7 @@ func (t Type) kind() Kind {
 		return KindCommand
 	case TypeWelcome, TypeLoginSuccess, TypeMessageSent:
 		return KindResponse
-	case TypeMessageCreated:
+	case TypeRoomInfo, TypeUserJoined, TypeUserLeft, TypeMessageCreated:
 		return KindEvent
 	case TypeUnsupportedVersion, TypeRoomNotFound, TypeInvalidRequest, TypeInvalidPayload,
 		TypeUnknownCommand, TypeUnexpectedCommand:
