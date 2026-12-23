@@ -17,7 +17,7 @@ func TestEnvelopeRoundTrip(t *testing.T) {
 	}{
 		{KindCommand, TypeSendMessage, "42", SendMessagePayload{RoomID: "01945f12-2a80-7000-8000-0123456789ab", Content: "Привет!\nКак дела?"}},
 		{KindResponse, TypeMessageSent, "42", MessageSentPayload{CreatedAt: createdAt, MessageID: "01945f12-2a81-7000-8000-0123456789ab"}},
-		{KindEvent, TypeMessageCreated, "", MessageCreatedPayload{CreatedAt: createdAt, MessageID: "01945f12-2a81-7000-8000-0123456789ab", RoomID: "01945f12-2a80-7000-8000-0123456789ab", Sender: "Alice", Content: "Hello"}},
+		{KindEvent, TypeMessageCreated, "", MessageCreatedPayload{SenderID: "01945f12-2a83-7000-8000-0123456789ab", CreatedAt: createdAt, MessageID: "01945f12-2a81-7000-8000-0123456789ab", RoomID: "01945f12-2a80-7000-8000-0123456789ab", Sender: "Alice", Content: "Hello"}},
 		{KindError, TypeRoomNotFound, "42", ErrorPayload{Message: "Комната не существует"}},
 		{KindError, TypeInvalidRequest, "", ErrorPayload{Message: "Некорректный запрос"}},
 	} {

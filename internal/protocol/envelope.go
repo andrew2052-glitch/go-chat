@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 type Kind string
@@ -88,15 +89,17 @@ func (e Envelope) Validate() error {
 // Decode parses a single frame and validates its envelope. On a validation
 // error the returned envelope may still contain the original request ID.
 func Decode(data []byte) (Envelope, error) {
+	if !utf8.Valid(data) {
+		return Envelope{}, fmt.Errorf("%w: invalid UTF-8", ErrInvalidRequest)
+	}
 	var e Envelope
 	// Distinguish an omitted request_id from an explicit null or empty string.
 	wire := struct {
 		*Envelope
 		ID json.RawMessage `json:"request_id"`
 	}{Envelope: &e}
-	if err := json.Unmarshal(data, &wire); err != nil {
-		return Envelope{}, fmt.Errorf("%w: %w", ErrInvalidRequest, err)
-	}
+	// A type mismatch can leave a valid request ID in the decoded fields.
+	decodeErr := json.Unmarshal(data, &wire)
 	if wire.ID != nil {
 		if err := json.Unmarshal(wire.ID, &e.RequestID); err != nil {
 			return Envelope{}, fmt.Errorf("%w: request_id: %w", ErrInvalidRequest, err)
@@ -104,6 +107,9 @@ func Decode(data []byte) (Envelope, error) {
 		if strings.TrimSpace(e.RequestID) == "" {
 			return Envelope{}, fmt.Errorf("%w: request_id must be a non-empty string", ErrInvalidRequest)
 		}
+	}
+	if decodeErr != nil {
+		return Envelope{RequestID: e.RequestID}, fmt.Errorf("%w: %w", ErrInvalidRequest, decodeErr)
 	}
 	if err := e.Validate(); err != nil {
 		if e.Kind == KindCommand && errors.Is(err, errUnknownType) {

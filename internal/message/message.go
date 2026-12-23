@@ -18,6 +18,7 @@ type Msg struct {
 	Kind        Kind
 	ID          string
 	CreatedAt   time.Time
+	UserID      string
 	From        string
 	Content     string
 	OnlineCount int

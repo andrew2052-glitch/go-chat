@@ -15,6 +15,11 @@ func TestDecodeErrorCategories(t *testing.T) {
 		id   string
 	}{
 		{`{`, protocol.ErrInvalidRequest, ""},
+		{`{"kind":"command","type":42,"request_id":"007","payload":{}}`, protocol.ErrInvalidRequest, "007"},
+		{`{"request_id":"008","kind":[],"type":"login","payload":{}}`, protocol.ErrInvalidRequest, "008"},
+		{`{"request_id":12,"kind":false,"payload":{}}`, protocol.ErrInvalidRequest, ""},
+		{`{"request_id":"009","type":`, protocol.ErrInvalidRequest, ""},
+		{`{"kind":"command","type":"login","request_id":"010","payload":{"name":"A` + string([]byte{0xff}) + `B"}}`, protocol.ErrInvalidRequest, ""},
 		{`{"kind":"command","request_id":"007","payload":{}}`, protocol.ErrInvalidRequest, "007"},
 		{`{"kind":"command","type":"missing","request_id":"007","payload":{}}`, protocol.ErrUnknownCommand, "007"},
 		{`{"kind":"command","type":"missing","request_id":"007","payload":[]}`, protocol.ErrInvalidRequest, "007"},

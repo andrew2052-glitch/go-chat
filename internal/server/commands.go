@@ -11,6 +11,7 @@ import (
 	"andrewka/chat/internal/protocol"
 	"andrewka/chat/internal/room"
 	"andrewka/chat/internal/session"
+	"andrewka/chat/internal/user"
 )
 
 func (h *connHandler) serveChat(ctx context.Context, s *session.Session, cancel context.CancelFunc) error {
@@ -43,7 +44,7 @@ func (h *connHandler) serveChat(ctx context.Context, s *session.Session, cancel 
 		}
 		if reply.Type == protocol.TypeLoginSuccess {
 			guest, _ := s.User()
-			member := room.Member{SessionID: s.ID(), DisplayName: string(guest.Name)}
+			member := room.Member{SessionID: s.ID(), UserID: guest.ID, DisplayName: string(guest.Name)}
 			if !h.chat.Join(member, h.roomSender(h.chat.ID()), cancel) {
 				return errors.New("session already joined")
 			}
@@ -63,7 +64,7 @@ func (h *connHandler) handleFrame(s *session.Session, data []byte) (protocol.Env
 	}
 	var reply protocol.Envelope
 	if guest, ok := s.User(); ok && cmd.Type == protocol.TypeSendMessage {
-		reply, err = h.sendMessage(cmd, string(guest.Name))
+		reply, err = h.sendMessage(cmd, guest)
 	} else {
 		reply, err = s.Handle(cmd)
 	}
@@ -73,7 +74,7 @@ func (h *connHandler) handleFrame(s *session.Session, data []byte) (protocol.Env
 	return reply, nil
 }
 
-func (h *connHandler) sendMessage(cmd protocol.Envelope, sender string) (protocol.Envelope, error) {
+func (h *connHandler) sendMessage(cmd protocol.Envelope, sender user.User) (protocol.Envelope, error) {
 	body, err := protocol.SendMessage.Decode(cmd)
 	if err != nil {
 		return protocol.Envelope{}, err
@@ -85,7 +86,7 @@ func (h *connHandler) sendMessage(cmd protocol.Envelope, sender string) (protoco
 	if err != nil {
 		return protocol.Envelope{}, err
 	}
-	msg := message.Msg{ID: mid, CreatedAt: time.Now().UTC(), From: sender, Content: body.Content}
+	msg := message.Msg{ID: mid, CreatedAt: time.Now().UTC(), UserID: sender.ID, From: string(sender.Name), Content: body.Content}
 	reply, err := protocol.MessageSent.New(cmd.RequestID, protocol.MessageSentPayload{MessageID: mid, CreatedAt: msg.CreatedAt})
 	if err != nil {
 		return protocol.Envelope{}, err
@@ -121,9 +122,9 @@ func roomEvent(roomID string, msg message.Msg) (protocol.Envelope, error) {
 		if msg.Kind == message.Left {
 			event = protocol.UserLeft
 		}
-		return event.New("", protocol.PresencePayload{RoomID: roomID, Name: msg.From})
+		return event.New("", protocol.PresencePayload{RoomID: roomID, UserID: msg.UserID, Name: msg.From})
 	case message.Chat:
-		return protocol.MessageCreated.New("", protocol.MessageCreatedPayload{RoomID: roomID, MessageID: msg.ID, CreatedAt: msg.CreatedAt, Sender: msg.From, Content: msg.Content})
+		return protocol.MessageCreated.New("", protocol.MessageCreatedPayload{RoomID: roomID, MessageID: msg.ID, CreatedAt: msg.CreatedAt, SenderID: msg.UserID, Sender: msg.From, Content: msg.Content})
 	default:
 		return protocol.Envelope{}, errors.New("unknown room event")
 	}

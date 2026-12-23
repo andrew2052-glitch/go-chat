@@ -9,6 +9,7 @@ import (
 // Member identifies a session and its display name in the room.
 type Member struct {
 	SessionID   string
+	UserID      string
 	DisplayName string
 }
 
@@ -51,8 +52,8 @@ func (r *Room) Send(msg message.Msg) { r.messages <- msg }
 // Serve serializes room events. Stop it after all connection handlers have left.
 func (r *Room) Serve(stop <-chan struct{}) {
 	delivery := broadcaster.New()
-	// Keep the name until Leave, even when a full queue causes early eviction.
-	members := make(map[string]string)
+	// Keep the member until Leave, even when a full queue causes early eviction.
+	members := make(map[string]Member)
 	var recent history
 	publish := func(msg message.Msg) {
 		delivery.Broadcast(msg)
@@ -71,10 +72,9 @@ func (r *Room) Serve(stop <-chan struct{}) {
 				req.accepted <- false
 				continue
 			}
-			name := req.member.DisplayName
-			members[id] = name
+			members[id] = req.member
 			// The new member receives its own announcement once, through history.
-			publish(message.Msg{Kind: message.Joined, From: name})
+			publish(message.Msg{Kind: message.Joined, UserID: req.member.UserID, From: req.member.DisplayName})
 			delivery.Register(id, req.trySend, req.disconnect)
 			delivery.Send(id, message.Msg{Kind: message.Online, OnlineCount: delivery.Count()})
 			for msg := range recent.all() {
@@ -82,10 +82,10 @@ func (r *Room) Serve(stop <-chan struct{}) {
 			}
 			req.accepted <- true
 		case id := <-r.leaving:
-			if name, ok := members[id]; ok {
+			if member, ok := members[id]; ok {
 				delete(members, id)
 				delivery.Unregister(id)
-				publish(message.Msg{Kind: message.Left, From: name})
+				publish(message.Msg{Kind: message.Left, UserID: member.UserID, From: member.DisplayName})
 			}
 		}
 	}

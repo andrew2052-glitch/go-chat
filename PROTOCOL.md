@@ -75,7 +75,7 @@ LF, получатель также принимает CRLF. Переводы с
 имя созданного гостя без пробелов по краям.
 
 ```json
-{"kind":"response","type":"login_success","request_id":"002","payload":{"user_id":"01945f12-2a80-7000-8000-0123456789ab","session_id":"f47ac10b-58cc-4372-a567-0e02b2c3d479","name":"Анна"}}
+{"kind":"response","type":"login_success","request_id":"002","payload":{"user_id":"01945f12-2a82-7000-8000-0123456789ab","session_id":"f47ac10b-58cc-4372-a567-0e02b2c3d479","name":"Анна"}}
 ```
 
 Сессия принимает `login` только после успешного `hello`. При ошибке проверки
@@ -106,15 +106,15 @@ LF, получатель также принимает CRLF. Переводы с
 с одинаковым отображаемым именем приведены ниже.
 
 ```json
-{"kind":"event","type":"user_joined","payload":{"room_id":"01945f12-2a80-7000-8000-0123456789ab","name":"Анна"}}
-{"kind":"event","type":"user_left","payload":{"room_id":"01945f12-2a80-7000-8000-0123456789ab","name":"Анна"}}
+{"kind":"event","type":"user_joined","payload":{"room_id":"01945f12-2a80-7000-8000-0123456789ab","user_id":"01945f12-2a82-7000-8000-0123456789ab","name":"Анна"}}
+{"kind":"event","type":"user_left","payload":{"room_id":"01945f12-2a80-7000-8000-0123456789ab","user_id":"01945f12-2a82-7000-8000-0123456789ab","name":"Анна"}}
 ```
 
 ## Идентификаторы
 
 Сервер создаёт UUID v7 для комнат, сообщений и пользователей, UUID v4 для сессий.
 В JSON используем строки из 36 символов с дефисами и строчными буквами.
-Протокол проверяет `room_id`, `message_id`, `user_id` и `session_id`. Формат `request_id` выбирает клиент.
+Протокол проверяет `room_id`, `message_id`, `user_id`, `sender_id` и `session_id`. Формат `request_id` выбирает клиент.
 
 ## Пример обмена
 
@@ -137,7 +137,7 @@ LF, получатель также принимает CRLF. Переводы с
 по `message_id`. Порядок прихода ответа и события пока не определён.
 
 ```json
-{"kind":"event","type":"message_created","payload":{"created_at":"2025-01-13T09:50:13.123Z","message_id":"01945f12-2a81-7000-8000-0123456789ab","room_id":"01945f12-2a80-7000-8000-0123456789ab","sender":"Andrew","content":"Привет!\nКак дела?"}}
+{"kind":"event","type":"message_created","payload":{"created_at":"2025-01-13T09:50:13.123Z","message_id":"01945f12-2a81-7000-8000-0123456789ab","room_id":"01945f12-2a80-7000-8000-0123456789ab","sender_id":"01945f12-2a83-7000-8000-0123456789ab","sender":"Andrew","content":"Привет!\nКак дела?"}}
 ```
 
 Если комнаты нет, вместо успешного ответа приходит ошибка.
@@ -170,7 +170,9 @@ LF, получатель также принимает CRLF. Переводы с
 {"kind":"error","type":"unexpected_command","request_id":"002","payload":{"message":"Команда недоступна в текущем состоянии сессии"}}
 ```
 
-При повреждённом JSON идентификатор может быть недоступен.
+Если поле оболочки имеет неверный тип (например, число в `type`), сервер
+возвращает корректный `request_id` в ошибке. При нарушении синтаксиса JSON
+или некорректном UTF-8 сервер отвечает `invalid_request` без `request_id`.
 
 ```json
 {"kind":"error","type":"invalid_request","payload":{"message":"Некорректный запрос"}}
@@ -190,10 +192,10 @@ LF, получатель также принимает CRLF. Переводы с
 | `login_success` | `user_id`, `session_id`, `name` |
 | `unsupported_version` | `message`, `supported_versions` |
 | `room_info` | `room_id`, `online` |
-| `user_joined`, `user_left` | `room_id`, `name` |
+| `user_joined`, `user_left` | `room_id`, `user_id`, `name` |
 | `send_message` | `room_id`, `content` |
 | `message_sent` | `message_id`, `created_at` |
-| `message_created` | `message_id`, `room_id`, `sender`, `content`, `created_at` |
+| `message_created` | `message_id`, `room_id`, `sender_id`, `sender`, `content`, `created_at` |
 | `invalid_payload` | `field`, `code`, `message` |
 | Остальные ошибки | `message` |
 

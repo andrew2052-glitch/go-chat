@@ -100,7 +100,7 @@ func TestOutboxSharedByRooms(t *testing.T) {
 	defer close(stop)
 	go a.Serve(stop)
 	go b.Serve(stop)
-	member := room.Member{SessionID: "one", DisplayName: "Ann"}
+	member := room.Member{SessionID: "one", UserID: "01945f12-2a83-7000-8000-0123456789ab", DisplayName: "Ann"}
 	for _, r := range []*room.Room{a, b} {
 		if !r.Join(member, h.roomSender(r.ID()), func() { t.Error("unexpected disconnect") }) {
 			t.Fatal("join rejected")
@@ -109,7 +109,7 @@ func TestOutboxSharedByRooms(t *testing.T) {
 		<-o.queue // Join announcement.
 	}
 	a.Leave(member.SessionID)
-	b.Send(message.Msg{ID: "01945f12-2a82-7000-8000-0123456789ab", From: "Ann", CreatedAt: time.Now().UTC(), Content: "still here"})
+	b.Send(message.Msg{ID: "01945f12-2a82-7000-8000-0123456789ab", From: "Ann", UserID: member.UserID, CreatedAt: time.Now().UTC(), Content: "still here"})
 	b.Leave(member.SessionID)
 	select {
 	case data := <-o.queue:

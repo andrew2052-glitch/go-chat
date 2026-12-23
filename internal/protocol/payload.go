@@ -19,6 +19,7 @@ type MessageCreatedPayload struct {
 	MessageID string    `json:"message_id"`
 	CreatedAt time.Time `json:"created_at"`
 	RoomID    string    `json:"room_id"`
+	SenderID  string    `json:"sender_id"`
 	Sender    string    `json:"sender"`
 	Content   string    `json:"content"`
 }
@@ -46,6 +47,9 @@ func (p MessageCreatedPayload) Validate() error {
 		return err
 	}
 	if err := persistentID("room_id", p.RoomID); err != nil {
+		return err
+	}
+	if err := persistentID("sender_id", p.SenderID); err != nil {
 		return err
 	}
 	if err := required("sender", p.Sender); err != nil {

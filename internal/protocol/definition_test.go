@@ -38,7 +38,7 @@ func TestDefinitions(t *testing.T) {
 	createdAt := time.Date(2025, 1, 13, 9, 50, 13, 123000000, time.UTC)
 	checkDefinition(t, protocol.SendMessage, protocol.KindCommand, protocol.TypeSendMessage, "007", protocol.SendMessagePayload{RoomID: "01945f12-2a80-7000-8000-0123456789ab", Content: "Hello"})
 	checkDefinition(t, protocol.MessageSent, protocol.KindResponse, protocol.TypeMessageSent, "007", protocol.MessageSentPayload{CreatedAt: createdAt, MessageID: "01945f12-2a81-7000-8000-0123456789ab"})
-	checkDefinition(t, protocol.MessageCreated, protocol.KindEvent, protocol.TypeMessageCreated, "", protocol.MessageCreatedPayload{CreatedAt: createdAt, RoomID: "01945f12-2a80-7000-8000-0123456789ab", MessageID: "01945f12-2a81-7000-8000-0123456789ab", Sender: "Alice", Content: "Hello"})
+	checkDefinition(t, protocol.MessageCreated, protocol.KindEvent, protocol.TypeMessageCreated, "", protocol.MessageCreatedPayload{SenderID: guestID, CreatedAt: createdAt, RoomID: "01945f12-2a80-7000-8000-0123456789ab", MessageID: "01945f12-2a81-7000-8000-0123456789ab", Sender: "Alice", Content: "Hello"})
 	body := protocol.ErrorPayload{Message: "error"}
 	checkDefinition(t, protocol.RoomNotFound, protocol.KindError, protocol.TypeRoomNotFound, "007", body)
 	checkDefinition(t, protocol.UnknownCommand, protocol.KindError, protocol.TypeUnknownCommand, "008", body)
@@ -64,7 +64,7 @@ func TestDefinitionValidation(t *testing.T) {
 	if _, err := protocol.SendMessage.New("", protocol.SendMessagePayload{RoomID: "01945f12-2a80-7000-8000-0123456789ab", Content: "hello"}); err == nil {
 		t.Fatal("accepted command without request ID")
 	}
-	if _, err := protocol.MessageCreated.New("42", protocol.MessageCreatedPayload{CreatedAt: createdAt, MessageID: "01945f12-2a81-7000-8000-0123456789ab", RoomID: "01945f12-2a80-7000-8000-0123456789ab", Sender: "Alice", Content: "hello"}); err == nil {
+	if _, err := protocol.MessageCreated.New("42", protocol.MessageCreatedPayload{SenderID: guestID, CreatedAt: createdAt, MessageID: "01945f12-2a81-7000-8000-0123456789ab", RoomID: "01945f12-2a80-7000-8000-0123456789ab", Sender: "Alice", Content: "hello"}); err == nil {
 		t.Fatal("accepted event with request ID")
 	}
 	env := protocol.Envelope{Kind: protocol.KindResponse, Type: protocol.TypeSendMessage, RequestID: "42", Payload: []byte("{}")}

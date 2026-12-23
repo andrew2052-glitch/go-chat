@@ -16,12 +16,16 @@ func (p RoomInfoPayload) Validate() error {
 }
 
 type PresencePayload struct {
+	UserID string `json:"user_id"`
 	RoomID string `json:"room_id"`
 	Name   string `json:"name"`
 }
 
 func (p PresencePayload) Validate() error {
 	if err := persistentID("room_id", p.RoomID); err != nil {
+		return err
+	}
+	if err := persistentID("user_id", p.UserID); err != nil {
 		return err
 	}
 	return validateName(p.Name)

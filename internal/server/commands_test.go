@@ -22,8 +22,9 @@ const (
 
 type wire struct {
 	net.Conn
-	r   *bufio.Reader
-	seq int
+	r      *bufio.Reader
+	seq    int
+	userID string
 }
 
 func newWire(t *testing.T, c net.Conn) *wire {
@@ -68,6 +69,7 @@ func (c *wire) login(t *testing.T, name string) string {
 	if err != nil || guest.Name != name {
 		t.Fatalf("login: %+v %v", guest, err)
 	}
+	c.userID = guest.UserID
 	info, err := protocol.RoomInfo.Decode(c.read(t, protocol.TypeRoomInfo))
 	if err != nil {
 		t.Fatal(err)
@@ -149,12 +151,28 @@ func TestChatNDJSON(t *testing.T) {
 	a, b := dial(), dial()
 	rid := a.login(t, "Alice")
 	a.read(t, protocol.TypeUserJoined)
-	if b.login(t, "Bob") != rid {
+	if b.login(t, "Alice") != rid {
 		t.Fatal("different room IDs")
 	}
-	a.read(t, protocol.TypeUserJoined)
-	b.read(t, protocol.TypeUserJoined)
-	b.read(t, protocol.TypeUserJoined)
+	if a.userID == b.userID {
+		t.Fatal("same name resulted in shared identity")
+	}
+	checkJoin := func(c *wire, wantID string) {
+		t.Helper()
+		joined, err := protocol.UserJoined.Decode(c.read(t, protocol.TypeUserJoined))
+		if err != nil || joined.UserID != wantID || joined.Name != "Alice" {
+			t.Fatalf("join: %+v, want %s, %v", joined, wantID, err)
+		}
+	}
+	checkJoin(a, b.userID)
+	checkJoin(b, a.userID)
+	checkJoin(b, b.userID)
+	a.write(t, `{"type":42,"request_id":"007"}`, strings.Replace(loginLine, "Alice", "\xff", 1))
+	for _, want := range []string{"007", ""} {
+		if got := a.read(t, protocol.TypeInvalidRequest).RequestID; got != want {
+			t.Fatalf("request ID = %q, want %q", got, want)
+		}
+	}
 	a.send(t, testRoomID, "wrong room")
 	a.read(t, protocol.TypeRoomNotFound)
 	const text = "Привет!\nКак дела?"
@@ -162,19 +180,19 @@ func TestChatNDJSON(t *testing.T) {
 	_, created := a.confirm(t)
 	check := func(c *wire) {
 		event, err := protocol.MessageCreated.Decode(c.read(t, protocol.TypeMessageCreated))
-		if err != nil || event != created || event.Sender != "Alice" || event.Content != text || event.RoomID != rid {
+		if err != nil || event != created || event.SenderID != a.userID || event.Sender != "Alice" || event.Content != text || event.RoomID != rid {
 			t.Fatalf("delivery: %+v %v", event, err)
 		}
 	}
 	check(b)
 	b.Close()
 	left, err := protocol.UserLeft.Decode(a.read(t, protocol.TypeUserLeft))
-	if err != nil || left.Name != "Bob" {
+	if err != nil || left.Name != "Alice" || left.UserID != b.userID {
 		t.Fatalf("departure: %+v %v", left, err)
 	}
 	late := dial()
 	late.login(t, "Ann")
-	late.read(t, protocol.TypeUserJoined)
-	late.read(t, protocol.TypeUserJoined)
+	checkJoin(late, a.userID)
+	checkJoin(late, b.userID)
 	check(late)
 }
